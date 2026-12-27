@@ -45,7 +45,9 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
-
+      - name: Generate Core App Icon & Splash Screen
+        run: |
+          npx --yes @capacitor/assets generate --android --iconBackgroundColor '#0F0F0F' --iconBackgroundColorDark '#0F0F0F' --splashBackgroundColor '#0F0F0F' --splashBackgroundColorDark '#0F0F0F'
       - name: Apply Core native Android manifest and plugins
         run: |
           cp android-native/AndroidManifest.xml android/app/src/main/AndroidManifest.xml

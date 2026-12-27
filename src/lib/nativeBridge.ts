@@ -1,10 +1,13 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { Share } from '@capacitor/share';
 import { SharedIntentPayload } from '../types/core';
 
 interface CoreNativePluginInterface {
   getPendingShare(): Promise<{ share: SharedIntentPayload | null }>;
+  saveImageToGallery(opts: { base64: string; fileName: string }): Promise<{ ok: boolean; uri?: string }>;
   setAlarm(opts: { hour: number; minute: number; label: string }): Promise<{ ok: boolean }>;
   insertCalendarEvent(opts: {
     title: string;
@@ -53,6 +56,49 @@ export async function initShareSheetListener(
   }
 }
 
+export async function savePngToDevice(dataUrl: string, fileName: string): Promise<string> {
+  const cleanBase64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+
+  if (isNativeAndroid()) {
+    await CoreNative.saveImageToGallery({ base64: cleanBase64, fileName });
+    return 'Saved to Gallery (Pictures/Core).';
+  }
+
+  // Standard desktop/mobile browser download
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  return '1080×1920 PNG downloaded to your device.';
+}
+
+export async function sharePngNative(
+  dataUrl: string,
+  fileName: string,
+  shareText: string
+): Promise<string> {
+  const cleanBase64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+
+  if (Capacitor.isNativePlatform()) {
+    const written = await Filesystem.writeFile({
+      path: fileName,
+      data: cleanBase64,
+      directory: Directory.Cache,
+    });
+    await Share.share({
+      title: 'My Core Result Card',
+      text: shareText,
+      files: [written.uri],
+      dialogTitle: 'Share your Core Card',
+    });
+    return 'Opened native share sheet.';
+  }
+
+  return await savePngToDevice(dataUrl, fileName);
+}
+
 export async function scheduleNativeAlarm(hour: number, minute: number, label: string): Promise<string> {
   if (isNativeAndroid()) {
     try {
@@ -63,7 +109,6 @@ export async function scheduleNativeAlarm(hour: number, minute: number, label: s
     }
   }
 
-  // Fallback for web browser: download an .ics alarm event
   downloadIcsReminder(label, hour, minute, 'Core 10X Execution Alarm');
   return 'Browser mode: downloaded a calendar alarm (.ics) file. Install the Android APK for direct Clock Alarm control.';
 }

@@ -1,12 +1,16 @@
 package app.core.studentos;
 
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.provider.AlarmClock;
 import android.provider.CalendarContract;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import com.getcapacitor.JSObject;
@@ -16,6 +20,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 
 @CapacitorPlugin(name = "CoreNative")
 public class CoreNativePlugin extends Plugin {
@@ -52,7 +57,7 @@ public class CoreNativePlugin extends Plugin {
                         byte[] chunk = new byte[8192];
                         int n;
                         int total = 0;
-                        int maxBytes = 12 * 1024 * 1024; // 12 MB safety cap
+                        int maxBytes = 12 * 1024 * 1024;
                         while ((n = is.read(chunk)) != -1 && total < maxBytes) {
                             buffer.write(chunk, 0, n);
                             total += n;
@@ -97,6 +102,51 @@ public class CoreNativePlugin extends Plugin {
         result.put("share", pendingShare);
         pendingShare = null;
         call.resolve(result);
+    }
+
+    @PluginMethod
+    public void saveImageToGallery(PluginCall call) {
+        String base64 = call.getString("base64", "");
+        String fileName = call.getString("fileName", "core-card.png");
+        if (base64 == null || base64.isEmpty()) {
+            call.reject("Missing image data");
+            return;
+        }
+        if (base64.contains(",")) {
+            base64 = base64.substring(base64.indexOf(",") + 1);
+        }
+        try {
+            byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+            ContentResolver resolver = getContext().getContentResolver();
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
+            values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Core");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+            }
+            Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) {
+                call.reject("Could not create MediaStore gallery entry");
+                return;
+            }
+            try (OutputStream out = resolver.openOutputStream(uri)) {
+                if (out == null) {
+                    call.reject("Could not open gallery output stream");
+                    return;
+                }
+                out.write(bytes);
+                out.flush();
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear();
+                values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                resolver.update(uri, values, null, null);
+            }
+            call.resolve(new JSObject().put("ok", true).put("uri", uri.toString()));
+        } catch (Exception e) {
+            call.reject("Failed to save PNG to Gallery: " + e.getMessage());
+        }
     }
 
     @PluginMethod

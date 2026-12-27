@@ -26,9 +26,9 @@ export const UnmaskingReveal: React.FC<UnmaskingRevealProps> = ({ result, onComp
       return;
     }
 
-    const t1 = window.setTimeout(() => setStage(2), 1150);
-    const t2 = window.setTimeout(() => setStage(3), 2300);
-    const t3 = window.setTimeout(() => onComplete(), 3450);
+    const t1 = window.setTimeout(() => setStage(2), 450);
+    const t2 = window.setTimeout(() => setStage(3), 900);
+    const t3 = window.setTimeout(() => onComplete(), 1400);
 
     return () => {
       window.clearTimeout(t1);
@@ -41,8 +41,8 @@ export const UnmaskingReveal: React.FC<UnmaskingRevealProps> = ({ result, onComp
     if (stage < 3) return;
     let curr = 0;
     const target = result.maskSplitPct;
-    const stepMs = 24;
-    const inc = Math.max(1, Math.ceil(target / 22));
+    const stepMs = 18;
+    const inc = Math.max(2, Math.ceil(target / 14));
     const timer = window.setInterval(() => {
       curr = Math.min(target, curr + inc);
       setDisplaySplit(curr);
@@ -55,17 +55,16 @@ export const UnmaskingReveal: React.FC<UnmaskingRevealProps> = ({ result, onComp
     <div
       className="surface-card accent-border anim-enter"
       style={{
-        minHeight: '470px',
+        minHeight: '420px',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
         textAlign: 'center',
-        padding: '2.5rem 1.5rem',
+        padding: '2rem 1.5rem',
       }}
     >
-      <svg width="210" height="210" viewBox="0 0 220 220" fill="none" style={{ marginBottom: '1.5rem' }}>
-        {/* Outer Armor Ring expands and fades when peeling back in Stage 2+ */}
+      <svg width="190" height="190" viewBox="0 0 220 220" fill="none" style={{ marginBottom: '1.25rem' }}>
         <circle
           cx="110"
           cy="110"
@@ -73,10 +72,9 @@ export const UnmaskingReveal: React.FC<UnmaskingRevealProps> = ({ result, onComp
           stroke={armorHex}
           strokeWidth={stage === 1 ? 14 : 6}
           strokeOpacity={stage === 1 ? 1 : 0.45}
-          style={{ transition: 'all 0.8s cubic-bezier(0.22, 1, 0.36, 1)' }}
+          style={{ transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)' }}
         />
 
-        {/* Inner Core Ring emerges brightly in Stage 2+ */}
         <circle
           cx="110"
           cy="110"
@@ -84,7 +82,7 @@ export const UnmaskingReveal: React.FC<UnmaskingRevealProps> = ({ result, onComp
           stroke="#5DD62C"
           strokeWidth="5"
           strokeOpacity={stage >= 2 ? 1 : 0}
-          style={{ transition: 'all 0.8s cubic-bezier(0.22, 1, 0.36, 1)' }}
+          style={{ transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)' }}
         />
         <circle
           cx="110"
@@ -92,23 +90,23 @@ export const UnmaskingReveal: React.FC<UnmaskingRevealProps> = ({ result, onComp
           r={stage >= 2 ? 42 : 8}
           fill={coreHex}
           fillOpacity={stage >= 2 ? 1 : 0.15}
-          style={{ transition: 'all 0.8s cubic-bezier(0.22, 1, 0.36, 1)' }}
+          style={{ transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)' }}
         />
       </svg>
 
       {stage === 1 && (
         <div className="anim-enter">
-          <span className="kicker subtle">Step 1 — Locking External Shield</span>
-          <h2>Outside under pressure, they see:</h2>
-          <h1 style={{ color: armorHex, marginTop: '0.4rem' }}>{armor.shortLabel}</h1>
+          <span className="kicker subtle">External Shield</span>
+          <h2>Outside under pressure:</h2>
+          <h1 style={{ color: armorHex, marginTop: '0.35rem' }}>{armor.shortLabel}</h1>
         </div>
       )}
 
       {stage === 2 && (
         <div className="anim-enter">
-          <span className="kicker">Step 2 — Peeling Back The Armor</span>
-          <h2>Behind closed doors, your true Core is:</h2>
-          <h1 style={{ marginTop: '0.4rem' }}>
+          <span className="kicker">True Core</span>
+          <h2>Behind closed doors:</h2>
+          <h1 style={{ marginTop: '0.35rem' }}>
             <em>{core.name}</em>
           </h1>
         </div>
@@ -116,15 +114,15 @@ export const UnmaskingReveal: React.FC<UnmaskingRevealProps> = ({ result, onComp
 
       {stage === 3 && (
         <div className="anim-enter">
-          <span className="kicker">Step 3 — Friction Tax Calculated</span>
+          <span className="kicker">Mask Split</span>
           <div
             className="font-mono"
-            style={{ fontSize: '3.6rem', fontWeight: 700, color: 'var(--accent-lime)', lineHeight: 1.1 }}
+            style={{ fontSize: '3.2rem', fontWeight: 700, color: 'var(--accent-lime)', lineHeight: 1.1 }}
           >
             {displaySplit}%
           </div>
-          <p style={{ color: 'var(--text-secondary)', marginTop: '0.4rem' }}>
-            Mask Split Divergence • Opening your Deep Mirror...
+          <p style={{ color: 'var(--text-secondary)', marginTop: '0.3rem' }}>
+            Opening your Deep Mirror...
           </p>
         </div>
       )}
@@ -133,9 +131,9 @@ export const UnmaskingReveal: React.FC<UnmaskingRevealProps> = ({ result, onComp
         type="button"
         className="btn-ghost"
         onClick={onComplete}
-        style={{ marginTop: '2rem', fontSize: '0.76rem' }}
+        style={{ marginTop: '1.5rem', fontSize: '0.76rem' }}
       >
-        Skip reveal
+        Skip
       </button>
     </div>
   );

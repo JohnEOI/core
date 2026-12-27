@@ -19,6 +19,7 @@ import {
 } from '../data/discProfiles';
 import { getDynamicReferralUrl, renderShareCardToCanvas } from '../lib/shareCardCanvas';
 import { apiCommunicatorReply } from '../lib/apiClient';
+import { savePngToDevice, sharePngNative } from '../lib/nativeBridge';
 
 interface DeepMirrorViewProps {
   result: DiagnosticResult;
@@ -39,6 +40,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [shareNote, setShareNote] = useState('');
+  const [shareError, setShareError] = useState('');
   const [commTarget, setCommTarget] = useState<'lecturer' | 'debtor' | 'peer' | 'client'>('lecturer');
   const [commInput, setCommInput] = useState('');
   const [commLoading, setCommLoading] = useState(false);
@@ -68,50 +70,42 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
     }
   }, [result, profile.refCode]);
 
-  const handleDownloadCard = () => {
+  const handleDownloadCard = async () => {
     if (!canvasRef.current) return;
-    const url = canvasRef.current.toDataURL('image/png');
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `core-${result.coreKey.toLowerCase()}-card.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setShareNote('1080×1920 PNG saved to your device.');
+    setShareError('');
+    setShareNote('');
+    try {
+      const dataUrl = canvasRef.current.toDataURL('image/png');
+      const fileName = `core-${result.coreKey.toLowerCase()}-${Date.now()}.png`;
+      const msg = await savePngToDevice(dataUrl, fileName);
+      setShareNote(msg);
+    } catch (err: any) {
+      setShareError(err?.message || 'Could not save PNG card to device.');
+    }
   };
 
-  const handleShareCard = () => {
+  const handleShareCard = async () => {
+    if (!canvasRef.current) return;
+    setShareError('');
+    setShareNote('');
     const shareUrl = getDynamicReferralUrl(profile.refCode);
     const shareText = `My Core result: ${armorProfile.shortLabel} under pressure, ${coreProfile.name} when pressure is off (${result.maskSplitPct}% Mask Split). Test yours: ${shareUrl}`;
+    const fileName = `core-${result.coreKey.toLowerCase()}-card.png`;
 
-    if (!canvasRef.current || !canvasRef.current.toBlob) {
-      handleDownloadCard();
-      return;
+    try {
+      const dataUrl = canvasRef.current.toDataURL('image/png');
+      const msg = await sharePngNative(dataUrl, fileName, shareText);
+      setShareNote(msg);
+    } catch (err: any) {
+      // Fallback to saving directly to Gallery if user cancels or share fails
+      try {
+        const dataUrl = canvasRef.current.toDataURL('image/png');
+        const msg = await savePngToDevice(dataUrl, fileName);
+        setShareNote(`${msg} Ready to share from Gallery.`);
+      } catch (saveErr: any) {
+        setShareError(saveErr?.message || err?.message || 'Could not share or save card.');
+      }
     }
-
-    canvasRef.current.toBlob(async (blob) => {
-      if (!blob) {
-        handleDownloadCard();
-        return;
-      }
-      const file = new File([blob], 'core-result-card.png', { type: 'image/png' });
-      try {
-        if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
-          await navigator.share({ files: [file], text: shareText });
-          setShareNote('Shared successfully.');
-          return;
-        }
-      } catch {
-        // User canceled or unsupported
-      }
-      handleDownloadCard();
-      try {
-        await navigator.clipboard?.writeText(shareText);
-        setShareNote('PNG downloaded and referral caption copied to clipboard.');
-      } catch {
-        setShareNote('PNG downloaded.');
-      }
-    }, 'image/png');
   };
 
   const handleGenerateCommunicator = async () => {
@@ -129,7 +123,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
       });
       setCommOutput(res);
     } catch (err: any) {
-      setCommError(err?.message || 'Could not reach the Core backend for Live Communicator.');
+      setCommError(err?.message || 'Could not reach the Core backend. Turn on internet and retry.');
     } finally {
       setCommLoading(false);
     }
@@ -154,7 +148,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
             Now let&apos;s turn your <em>{coreProfile.name}</em> wiring into a 10X year.
           </h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1rem' }}>
-            Review your Deep Mirror below, download your Share Card, then step into your 4 Yearly Goal Pillars (Personal, Financial, Mental, Social) and Academic Timetable.
+            Review your Deep Mirror below, save your Share Card, then step into your 4 Yearly Goal Pillars (Personal, Financial, Mental, Social) and Academic Timetable.
           </p>
           <button type="button" className="btn-primary" onClick={onProceedToGoals} style={{ width: '100%' }}>
             Set My 4 Yearly Goal Pillars & Timetable
@@ -208,7 +202,6 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
             : `Your defensive habits stay closely aligned with your ${result.coreLabel} wiring. Protect your bandwidth on Red-Eye stressed days so your shield does not over-fire.`}
         </p>
 
-        {/* Horizontal Core vs Armor Bars */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           {(['R', 'Y', 'G', 'B'] as DiscColor[]).map((color) => (
             <div key={color}>
@@ -252,7 +245,6 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
           ))}
         </div>
 
-        {/* Confirm / Does Not Fit Control */}
         <div className="inset-panel" style={{ marginTop: '1.15rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.65rem' }}>
           <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
             Does this mirror clock your real behavior?
@@ -276,7 +268,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
         </div>
       </div>
 
-      {/* Card 4: Behind Closed Doors (Surrounded by Idiots / Psychopaths Audit) */}
+      {/* Card 4: Behind Closed Doors */}
       <div className="surface-card accent-border">
         <span className="kicker warn">
           <ShieldAlert size={12} /> 4. Behind Closed Doors (Solo Self-Sabotage Audit)
@@ -420,7 +412,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
             <Share2 size={16} /> Share Card
           </button>
           <button type="button" className="btn-secondary" onClick={handleDownloadCard}>
-            <Download size={16} /> Download PNG
+            <Download size={16} /> Save to Gallery
           </button>
         </div>
         {shareNote && (
@@ -428,6 +420,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
             {shareNote}
           </p>
         )}
+        {shareError && <div className="error-banner">{shareError}</div>}
 
         <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
           <button type="button" className="btn-ghost" onClick={onRetakeQuiz}>

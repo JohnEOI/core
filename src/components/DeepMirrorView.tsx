@@ -378,11 +378,11 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
                           key={opt.color}
                           type="button"
                           className={`tile-btn ${tbCoreChoice === opt.color ? 'selected' : ''}`}
-                          onClick={() => setTbCoreChoice(opt.color)}
+                          onClick={() => setTbCoreChoice(opt.color as DiscColor)}
                           style={{ padding: '0.6rem 0.8rem' }}
                         >
                           <strong style={{ fontSize: '0.84rem' }}>
-                            {DISC_COLOR_META[opt.color].name}: {opt.label}
+                            {DISC_COLOR_META[opt.color as DiscColor].name}: {opt.label}
                           </strong>
                         </button>
                       ))}

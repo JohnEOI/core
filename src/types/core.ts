@@ -5,6 +5,18 @@ export type BandwidthMood = 'chilled' | 'normal' | 'stressed';
 export type GoalPillar = 'personal' | 'financial' | 'mental' | 'social';
 export type GoalInputMode = 'research' | 'user_known';
 export type AppTab = 'today' | 'goals' | 'academics' | 'mirror';
+export type ExternalAiProvider = 'chatgpt' | 'gemini' | 'claude';
+
+export interface AiMemoryProfile {
+  sourceAi: ExternalAiProvider | 'other';
+  importedAt: string;
+  summary: string;
+  coursesOrMajor: string[];
+  sideHustlesOrSkills: string[];
+  recurringStruggles: string[];
+  activeGoals: string[];
+  studentEntrepreneurDetected?: boolean;
+}
 
 export interface DiscVector {
   R: number;
@@ -42,13 +54,13 @@ export interface QuizAnswer {
 }
 
 export interface DiagnosticResult {
-  coreKey: string;            // 1 color ('R','Y','G','B') OR ordered 2-color ('G-B', 'G-R', etc.)
-  coreLabel: string;          // e.g. "Green-Blue" or "Blue"
+  coreKey: string;
+  coreLabel: string;
   corePrimary: DiscColor;
   coreSecondary: DiscColor | null;
   coreIsSingle: boolean;
-  armorKey: DiscColor | 'ADAPTIVE'; // 1 single color OR 'ADAPTIVE' (Chameleon)
-  armorLabel: string;         // e.g. "Red" or "Adaptive (Chameleon)"
+  armorKey: DiscColor | 'ADAPTIVE';
+  armorLabel: string;
   corePct: DiscVector;
   armorPct: DiscVector;
   maskSplitPct: number;
@@ -94,6 +106,7 @@ export interface YearlyGoal {
   inputMode: GoalInputMode;
   userStrategyText: string;
   plan: GoalPlanPayload | null;
+  planSource?: 'core_backend' | 'user_ai_bridge';
   youtubeSources: YouTubeSource[];
   status: 'active' | 'completed' | 'paused';
   currentDay: number;
@@ -102,12 +115,12 @@ export interface YearlyGoal {
 
 export interface TimetableSlot {
   id: string;
-  dayOfWeek: number; // 0 = Sun ... 6 = Sat
-  startTime: string; // "08:00"
-  endTime: string;   // "10:00"
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
   title: string;
   courseCode: string;
-  difficulty: number; // 1-5
+  difficulty: number;
   blockType: 'locked_lecture' | 'locked_sleep' | 'locked_other';
 }
 
@@ -179,11 +192,12 @@ export interface UserProfileMeta {
 
 export interface CoreAppState {
   profile: UserProfileMeta;
+  aiMemory: AiMemoryProfile | null;
   quizStep: number;
   answers: (QuizAnswer | null)[];
   inProgressQuiz: boolean;
   result: DiagnosticResult | null;
-  focusPillars: GoalPillar[]; // Max 2 active 10X focus pillars
+  focusPillars: GoalPillar[];
   goals: YearlyGoal[];
   timetable: TimetableSlot[];
   academicItems: AcademicItem[];

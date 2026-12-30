@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Loader2, PenLine } from 'lucide-react';
-import { DiscColor, QuizAnswer, StudentScenario } from '../types/core';
+import { ArrowLeft, Loader2, PenLine, Sparkles } from 'lucide-react';
+import { AiMemoryProfile, DiscColor, QuizAnswer, StudentScenario } from '../types/core';
 import { triggerLightHaptic } from '../lib/nativeBridge';
 import { apiScoreWriteIn } from '../lib/apiClient';
 import { scoreWriteInLocally } from '../lib/scoringEngine';
+import { buildScenarioPersonalizationTip, formatAiMemoryForPrompt } from '../lib/aiBridge';
 
 interface DiagnosticQuizProps {
   scenarios: StudentScenario[];
   step: number;
   answers: (QuizAnswer | null)[];
+  aiMemory: AiMemoryProfile | null;
   onAnswer: (stepIdx: number, answer: QuizAnswer, pulseColor: DiscColor) => void;
   onBack: () => void;
 }
@@ -19,6 +21,7 @@ export const DiagnosticQuiz: React.FC<DiagnosticQuizProps> = ({
   scenarios,
   step,
   answers,
+  aiMemory,
   onAnswer,
   onBack,
 }) => {
@@ -29,9 +32,9 @@ export const DiagnosticQuiz: React.FC<DiagnosticQuizProps> = ({
   const [writeInText, setWriteInText] = useState(existing?.type === 'custom' ? existing.text || '' : '');
   const [scoringCustom, setScoringCustom] = useState(false);
 
-  // Endowed momentum progress width (starts at 16%, smooth ease to 100%)
   const ratio = (step + 1) / scenarios.length;
   const progressPct = Math.round(14 + Math.pow(ratio, 0.75) * 86);
+  const memoryTip = buildScenarioPersonalizationTip(aiMemory, step);
 
   const pickChoice = async (optIdx: number) => {
     await triggerLightHaptic();
@@ -55,12 +58,13 @@ export const DiagnosticQuiz: React.FC<DiagnosticQuizProps> = ({
         scenario_index: step,
         scenario_text: current.scenario,
         user_response: trimmed,
+        ai_memory_context: formatAiMemoryForPrompt(aiMemory),
       });
       if (aiScored && aiScored.core && aiScored.armor) {
         scored = aiScored;
       }
     } catch {
-      // Deterministic local scorer already ran cleanly so offline usage never blocks
+      // Offline fallback already computed deterministically
     } finally {
       setScoringCustom(false);
     }
@@ -93,6 +97,26 @@ export const DiagnosticQuiz: React.FC<DiagnosticQuizProps> = ({
         <h2 style={{ marginBottom: '0.75rem', fontSize: 'clamp(1.45rem, 3vw, 1.85rem)', lineHeight: 1.24 }}>
           {current.scenario}
         </h2>
+
+        {memoryTip && (
+          <div
+            className="inset-panel"
+            style={{
+              marginBottom: '0.85rem',
+              padding: '0.65rem 0.85rem',
+              borderColor: 'var(--border-forest)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              fontSize: '0.82rem',
+              color: 'var(--accent-lime)',
+            }}
+          >
+            <Sparkles size={14} style={{ flexShrink: 0 }} />
+            <span>{memoryTip}</span>
+          </div>
+        )}
+
         <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '1.25rem' }}>{current.prompt}</p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
@@ -133,7 +157,7 @@ export const DiagnosticQuiz: React.FC<DiagnosticQuizProps> = ({
             );
           })}
 
-          {/* Option E: Scored Write-In */}
+          {/* Option E: AI-Scored Write-In */}
           <button
             type="button"
             className={`tile-btn ${writeInOpen || existing?.type === 'custom' ? 'selected' : ''}`}
@@ -161,12 +185,12 @@ export const DiagnosticQuiz: React.FC<DiagnosticQuizProps> = ({
             </span>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
               <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-                <PenLine size={14} /> None of these — write my real move (Scored)
+                <PenLine size={14} /> None of these — write my real move (AI Scored)
               </strong>
               <span>
                 {existing?.type === 'custom' && existing.text
                   ? `“${existing.text}”`
-                  : 'Write exactly what you would do or say in English or Pidgin.'}
+                  : 'Write exactly what you would do or say in English or Pidgin. Scored by AI when online.'}
               </span>
             </div>
           </button>

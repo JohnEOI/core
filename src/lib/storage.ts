@@ -102,6 +102,7 @@ export function createDefaultState(): CoreAppState {
       referredBy: captureInboundRef(),
       actionToPlanScore: 0,
     },
+    aiMemory: null,
     quizStep: 0,
     answers: new Array(8).fill(null),
     inProgressQuiz: false,
@@ -129,11 +130,11 @@ export function loadPersistedState(): CoreAppState {
         ...defaults,
         ...parsed,
         profile: { ...defaults.profile, ...(parsed.profile || {}) },
+        aiMemory: parsed.aiMemory ?? null,
       };
     } catch {}
   }
 
-  // Resume mid-quiz session automatically on reload
   const rawQuiz = safeGetSession(QUIZ_SESSION_KEY);
   if (rawQuiz && !state.result) {
     try {

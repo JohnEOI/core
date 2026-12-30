@@ -2,7 +2,9 @@ import React, { useRef, useState } from 'react';
 import {
   Brain,
   CheckCircle2,
+  ClipboardPaste,
   Coins,
+  Copy,
   ExternalLink,
   Flame,
   Loader2,
@@ -10,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   Square,
   Trash2,
   User,
@@ -18,7 +21,9 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  AiMemoryProfile,
   DiagnosticResult,
+  ExternalAiProvider,
   GoalInputMode,
   GoalPillar,
   ScheduleBlock,
@@ -27,12 +32,22 @@ import {
 } from '../types/core';
 import { apiAmplifyGoal10X, apiParseVoiceGoals, apiResearchGoal10X } from '../lib/apiClient';
 import { triggerLightHaptic, VoiceNoteRecorder } from '../lib/nativeBridge';
+import {
+  buildGoalResearchBridgePrompt,
+  copyAndOpenExternalAi,
+  copyTextReliable,
+  EXTERNAL_AI_META,
+  formatAiMemoryForPrompt,
+  parseGoalPlanBridgeJson,
+  readClipboardText,
+} from '../lib/aiBridge';
 
 interface YearlyGoals10XProps {
   goals: YearlyGoal[];
   focusPillars: GoalPillar[];
   result: DiagnosticResult;
   profile: UserProfileMeta;
+  aiMemory: AiMemoryProfile | null;
   onToggleFocusPillar: (pillar: GoalPillar) => void;
   onAddGoals: (newGoals: YearlyGoal[]) => void;
   onUpdateGoal: (goal: YearlyGoal) => void;
@@ -75,6 +90,7 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
   focusPillars,
   result,
   profile,
+  aiMemory,
   onToggleFocusPillar,
   onAddGoals,
   onUpdateGoal,
@@ -94,10 +110,16 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
   const [voiceTranscript, setVoiceTranscript] = useState('');
   const [voiceError, setVoiceError] = useState('');
 
-  // Plan Generation State
+  // Backend Plan Generation State
   const [buildingGoalId, setBuildingGoalId] = useState<string | null>(null);
   const [planError, setPlanError] = useState<{ goalId: string; message: string } | null>(null);
   const [pushedToast, setPushedToast] = useState('');
+
+  // User's Own AI Bridge Drawer State (per goal)
+  const [bridgeGoalId, setBridgeGoalId] = useState<string | null>(null);
+  const [bridgePasteText, setBridgePasteText] = useState('');
+  const [bridgeStatusNote, setBridgeStatusNote] = useState('');
+  const [bridgeError, setBridgeError] = useState('');
 
   const handleToggleVoice = async () => {
     setVoiceError('');
@@ -113,7 +135,6 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
       return;
     }
 
-    // Stop recording and send audio to Gemini 2.5 Flash backend
     setRecording(false);
     setVoiceParsing(true);
     try {
@@ -141,7 +162,7 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
         setVoiceError('Could not detect distinct goals in that clip. Try speaking clearly with each goal.');
       }
     } catch (err: any) {
-      setVoiceError(err?.message || 'Voice note parsing failed. Verify your backend server and GEMINI_API_KEY.');
+      setVoiceError(err?.message || 'Voice note parsing failed. Verify your internet connection and Render backend.');
     } finally {
       setVoiceParsing(false);
     }
@@ -170,10 +191,11 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
     setUserStrategy('');
   };
 
-  const generateGoalPlan = async (goal: YearlyGoal) => {
+  const generateGoalPlanBackend = async (goal: YearlyGoal) => {
     setBuildingGoalId(goal.id);
     setPlanError(null);
     const is10x = focusPillars.includes(goal.pillar);
+    const memContext = formatAiMemoryForPrompt(aiMemory);
 
     try {
       if (goal.inputMode === 'user_known' && goal.userStrategyText.trim()) {
@@ -185,8 +207,15 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
           core_colors: result.coreLabel,
           armor_type: result.armorLabel,
           is_student_entrepreneur: profile.studentType === 'student_entrepreneur',
+          ai_memory_context: memContext,
         });
-        onUpdateGoal({ ...goal, is10xFocus: is10x, plan: res.plan, youtubeSources: [] });
+        onUpdateGoal({
+          ...goal,
+          is10xFocus: is10x,
+          plan: res.plan,
+          planSource: 'core_backend',
+          youtubeSources: [],
+        });
       } else {
         const res = await apiResearchGoal10X({
           pillar: goal.pillar,
@@ -197,21 +226,91 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
           armor_type: result.armorLabel,
           is_student_entrepreneur: profile.studentType === 'student_entrepreneur',
           daily_free_hours: 3.0,
+          ai_memory_context: memContext,
         });
         onUpdateGoal({
           ...goal,
           is10xFocus: is10x,
           plan: res.plan,
+          planSource: 'core_backend',
           youtubeSources: res.youtube_sources || [],
         });
       }
     } catch (err: any) {
       setPlanError({
         goalId: goal.id,
-        message: err?.message || 'Failed to build 10X plan. Check your backend connection and API keys.',
+        message: err?.message || 'Core backend could not run right now. Use "Run in My Own AI" below for unlimited free research.',
       });
     } finally {
       setBuildingGoalId(null);
+    }
+  };
+
+  const openBridgeForGoal = (goalId: string) => {
+    setBridgeGoalId((curr) => (curr === goalId ? null : goalId));
+    setBridgePasteText('');
+    setBridgeStatusNote('');
+    setBridgeError('');
+  };
+
+  const handleLaunchUserAiForGoal = async (goal: YearlyGoal, provider: ExternalAiProvider) => {
+    setBridgeError('');
+    const prompt = buildGoalResearchBridgePrompt({
+      goal,
+      is10xFocus: focusPillars.includes(goal.pillar),
+      result,
+      studentType: profile.studentType,
+      aiMemory,
+    });
+    const note = await copyAndOpenExternalAi(provider, prompt, goal.inputMode === 'research');
+    setBridgeStatusNote(note);
+  };
+
+  const handleCopyGoalPrompt = async (goal: YearlyGoal) => {
+    setBridgeError('');
+    const prompt = buildGoalResearchBridgePrompt({
+      goal,
+      is10xFocus: focusPillars.includes(goal.pillar),
+      result,
+      studentType: profile.studentType,
+      aiMemory,
+    });
+    const ok = await copyTextReliable(prompt);
+    setBridgeStatusNote(
+      ok
+        ? '10X Research Prompt copied! Paste it into ChatGPT, Gemini, or Claude, then paste the JSON reply below.'
+        : 'Could not auto-copy on this device.'
+    );
+  };
+
+  const handlePasteBridgeJson = async () => {
+    setBridgeError('');
+    try {
+      const txt = await readClipboardText();
+      if (txt) setBridgePasteText(txt);
+    } catch (err: any) {
+      setBridgeError(err?.message || 'Long-press the text box and tap Paste.');
+    }
+  };
+
+  const handleImportBridgePlan = (goal: YearlyGoal) => {
+    setBridgeError('');
+    try {
+      const { plan, youtubeSources } = parseGoalPlanBridgeJson(bridgePasteText);
+      onUpdateGoal({
+        ...goal,
+        is10xFocus: focusPillars.includes(goal.pillar),
+        plan,
+        planSource: 'user_ai_bridge',
+        youtubeSources,
+      });
+      setBridgeGoalId(null);
+      setBridgePasteText('');
+      setBridgeStatusNote('');
+      setPushedToast(`Loaded 7-day 10X plan from your AI into "${goal.title}"!`);
+      setTimeout(() => setPushedToast(''), 3500);
+    } catch (err: any) {
+      setBridgeError(err?.message || 'Could not parse JSON plan from your AI.');
     }
   };
 
@@ -329,7 +428,7 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
             </span>
             <h3>Speak all your New Year goals at once</h3>
             <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-              Ramble naturally in English or Pidgin—Gemini 2.5 Flash transcribes and sorts every goal into Personal, Financial, Mental, and Social automatically.
+              Ramble naturally in English or Pidgin—Core transcribes and sorts every goal into Personal, Financial, Mental, and Social automatically.
             </p>
           </div>
           <button
@@ -419,7 +518,7 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
                 <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                   <Search size={14} /> Research It For Me (YouTube + Web)
                 </strong>
-                <span>Core pulls proven practitioner videos & search post-mortems, then scales them 10X.</span>
+                <span>Pull proven practitioner videos & frameworks, then scale them 10X.</span>
               </button>
               <button
                 type="button"
@@ -474,6 +573,7 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
         pillarGoals.map((goal) => {
           const isBuilding = buildingGoalId === goal.id;
           const isFocus = focusPillars.includes(goal.pillar);
+          const isBridgeOpen = bridgeGoalId === goal.id;
 
           return (
             <div key={goal.id} className={`surface-card ${isFocus ? 'accent-border' : ''}`}>
@@ -481,7 +581,11 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
                 <div>
                   <span className={`kicker ${isFocus ? '' : 'subtle'}`} style={{ marginBottom: '0.35rem' }}>
                     {PILLAR_META[goal.pillar].label} • {isFocus ? '10X FOCUS' : 'MAINTENANCE'} •{' '}
-                    {goal.inputMode === 'user_known' ? 'USER STRATEGY 10X' : 'DEEP RESEARCH 10X'}
+                    {goal.planSource === 'user_ai_bridge'
+                      ? 'BUILT BY YOUR AI'
+                      : goal.inputMode === 'user_known'
+                        ? 'USER STRATEGY 10X'
+                        : 'DEEP RESEARCH 10X'}
                   </span>
                   <h3>{goal.title}</h3>
                   {goal.targetMetric && (
@@ -501,32 +605,126 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
                 </button>
               </div>
 
-              {!goal.plan ? (
-                <div style={{ marginTop: '0.85rem' }}>
+              {/* HYBRID EXECUTION BUTTONS (Always available to generate or refresh) */}
+              {!goal.plan && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', marginTop: '0.85rem' }}>
                   <button
                     type="button"
                     className="btn-primary"
                     disabled={isBuilding}
-                    onClick={() => generateGoalPlan(goal)}
+                    onClick={() => generateGoalPlanBackend(goal)}
+                    style={{ flex: '1 1 220px' }}
                   >
                     {isBuilding ? (
                       <>
-                        <Loader2 size={16} /> Running Deep Research & 10X Engine...
+                        <Loader2 size={16} /> Building 10X Plan...
                       </>
                     ) : goal.inputMode === 'user_known' ? (
                       <>
-                        <Zap size={16} /> 10X My Strategy & Build Color Shields
+                        <Zap size={16} /> Auto-Run in Core (Fast)
                       </>
                     ) : (
                       <>
-                        <Youtube size={16} /> Deep Research (YouTube + Web) & Build 10X Plan
+                        <Youtube size={16} /> Auto-Run in Core (YouTube 10X)
                       </>
                     )}
                   </button>
+
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => openBridgeForGoal(goal.id)}
+                    style={{ flex: '1 1 220px', borderColor: isBridgeOpen ? 'var(--accent-lime)' : undefined }}
+                  >
+                    <Sparkles size={15} /> Run in My Own AI (Free Web Search)
+                  </button>
                 </div>
-              ) : (
+              )}
+
+              {/* INLINE HYBRID BRIDGE DRAWER ("Run in ChatGPT / Gemini / Claude") */}
+              {isBridgeOpen && (
+                <div className="inset-panel anim-enter" style={{ marginTop: '0.9rem', borderColor: 'var(--accent-lime)' }}>
+                  <span className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--accent-lime)', display: 'block', marginBottom: '0.35rem' }}>
+                    YOUR AI DEEP RESEARCH BRIDGE (UNLIMITED + USES YOUR AI&apos;S MEMORY)
+                  </span>
+                  <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.65rem' }}>
+                    1. Tap your favorite AI below (Core copies a master 10X prompt packed with your {result.coreLabel} profile). 2. Send it, copy the JSON reply, and paste it below.
+                  </p>
+
+                  <div className="grid-3" style={{ marginBottom: '0.55rem' }}>
+                    {(['chatgpt', 'gemini', 'claude'] as ExternalAiProvider[]).map((prov) => (
+                      <button
+                        key={prov}
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => handleLaunchUserAiForGoal(goal, prov)}
+                        style={{ fontSize: '0.8rem', padding: '0.5rem 0.6rem' }}
+                      >
+                        {EXTERNAL_AI_META[prov].name} <ExternalLink size={12} />
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => handleCopyGoalPrompt(goal)}
+                    style={{ width: '100%', marginBottom: '0.75rem' }}
+                  >
+                    <Copy size={13} /> Copy 10X Research Prompt
+                  </button>
+
+                  {bridgeStatusNote && (
+                    <p className="font-mono" style={{ fontSize: '0.74rem', color: 'var(--accent-lime)', marginBottom: '0.6rem' }}>
+                      {bridgeStatusNote}
+                    </p>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                    <span className="field-label" style={{ marginBottom: 0 }}>
+                      Paste Your AI&apos;s JSON Plan Here
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={handlePasteBridgeJson}
+                      style={{ minHeight: 30, padding: '0.2rem 0.55rem', fontSize: '0.72rem' }}
+                    >
+                      <ClipboardPaste size={12} /> Paste
+                    </button>
+                  </div>
+
+                  <textarea
+                    className="textarea-field font-mono"
+                    rows={4}
+                    value={bridgePasteText}
+                    onChange={(e) => setBridgePasteText(e.target.value)}
+                    placeholder='Paste the full JSON reply from ChatGPT, Gemini, or Claude here...'
+                    style={{ fontSize: '0.78rem' }}
+                  />
+
+                  {bridgeError && <div className="error-banner">{bridgeError}</div>}
+
+                  <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.65rem' }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={!bridgePasteText.trim()}
+                      onClick={() => handleImportBridgePlan(goal)}
+                      style={{ flex: 1 }}
+                    >
+                      Load 10X Plan Into Core
+                    </button>
+                    <button type="button" className="btn-ghost" onClick={() => setBridgeGoalId(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* RENDERED 10X PLAN */}
+              {goal.plan && (
                 <div style={{ marginTop: '0.9rem' }}>
-                  {/* Objective Reality / Respected Strategy Summary */}
                   <div className="inset-panel" style={{ marginBottom: '0.85rem', borderColor: 'var(--border-forest)' }}>
                     {goal.plan.textbook_trap && (
                       <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginBottom: '0.45rem' }}>
@@ -557,7 +755,6 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
                     </p>
                   </div>
 
-                  {/* Verified YouTube Practitioner Sources */}
                   {goal.youtubeSources && goal.youtubeSources.length > 0 && (
                     <div className="inset-panel" style={{ marginBottom: '0.85rem' }}>
                       <span className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--accent-lime)', display: 'block', marginBottom: '0.45rem' }}>
@@ -590,7 +787,6 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
                     </div>
                   )}
 
-                  {/* Day-to-Day 10X Execution Instructions */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                     {(goal.plan.daily_instructions || []).map((step, idx) => (
                       <div key={idx} className="inset-panel">
@@ -622,24 +818,37 @@ export const YearlyGoals10X: React.FC<YearlyGoals10XProps> = ({
                     ))}
                   </div>
 
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() => generateGoalPlan(goal)}
-                    disabled={isBuilding}
-                    style={{ marginTop: '0.75rem' }}
-                  >
-                    <RefreshCw size={13} /> Re-run Research / Refresh 10X Plan
-                  </button>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => generateGoalPlanBackend(goal)}
+                      disabled={isBuilding}
+                    >
+                      <RefreshCw size={13} /> Refresh in Core
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => openBridgeForGoal(goal.id)}
+                    >
+                      <Sparkles size={13} /> Rebuild With My Own AI
+                    </button>
+                  </div>
                 </div>
               )}
 
               {planError && planError.goalId === goal.id && (
                 <div className="error-banner">
                   <span>{planError.message}</span>
-                  <button type="button" className="btn-ghost" onClick={() => generateGoalPlan(goal)} style={{ alignSelf: 'flex-start' }}>
-                    <RefreshCw size={13} /> Retry
-                  </button>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <button type="button" className="btn-ghost" onClick={() => generateGoalPlanBackend(goal)}>
+                      <RefreshCw size={13} /> Retry Core
+                    </button>
+                    <button type="button" className="btn-secondary" onClick={() => openBridgeForGoal(goal.id)}>
+                      <Sparkles size={13} /> Use My Own AI Instead
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

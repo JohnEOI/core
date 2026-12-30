@@ -24,12 +24,13 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+ENABLE_SEARCH_GROUNDING = os.getenv("ENABLE_SEARCH_GROUNDING", "false").lower() == "true"
 
 app = FastAPI(
     title="Core Student Execution OS API",
-    version="1.0.0",
-    description="Backend intelligence for Core: Voice parsing, 10X YouTube/Search research, Course-Rep & PDF ingestion, Active Recall testing, and Dynamic Rescheduling.",
+    version="1.1.0",
+    description="Hybrid AI backend for Core: Voice parsing, Free-tier YouTube 10X research, AI Memory enrichment, Course-Rep & PDF ingestion, Active Recall testing, and Dynamic Rescheduling.",
 )
 
 app.add_middleware(
@@ -90,6 +91,12 @@ async def call_gemini_json(
 
     async with httpx.AsyncClient(timeout=timeout_sec) as client:
         resp = await client.post(url, json=payload)
+
+    if resp.status_code == 429:
+        raise HTTPException(
+            status_code=429,
+            detail="Free-tier rate limit reached right now. Wait 60 seconds and retry, or tap 'Run in My Own AI' for unlimited free research.",
+        )
 
     if resp.status_code != 200:
         raise HTTPException(
@@ -191,6 +198,20 @@ async def save_cached_research(
         pass
 
 
+def _fetch_yt_transcript(vid_id: str) -> str:
+    if YouTubeTranscriptApi is None:
+        return ""
+    try:
+        if hasattr(YouTubeTranscriptApi, "get_transcript"):
+            t_list = YouTubeTranscriptApi.get_transcript(vid_id, languages=["en"])
+            return " ".join(chunk.get("text", "") for chunk in t_list[:90])[:1800]
+        api = YouTubeTranscriptApi()
+        fetched = api.fetch(vid_id, languages=["en"])
+        return " ".join(getattr(chunk, "text", "") for chunk in list(fetched)[:90])[:1800]
+    except Exception:
+        return ""
+
+
 async def search_youtube_practitioners(query: str, max_results: int = 4) -> List[Dict[str, Any]]:
     if not YOUTUBE_API_KEY:
         return []
@@ -216,13 +237,7 @@ async def search_youtube_practitioners(query: str, max_results: int = 4) -> List
             snip = item.get("snippet") or {}
             if not vid_id:
                 continue
-            transcript_excerpt = ""
-            if YouTubeTranscriptApi is not None:
-                try:
-                    t_list = YouTubeTranscriptApi.get_transcript(vid_id, languages=["en"])
-                    transcript_excerpt = " ".join(chunk.get("text", "") for chunk in t_list[:90])[:1800]
-                except Exception:
-                    transcript_excerpt = ""
+            transcript_excerpt = _fetch_yt_transcript(vid_id)
             videos.append(
                 {
                     "video_id": vid_id,
@@ -242,6 +257,7 @@ class WriteInScoreRequest(BaseModel):
     scenario_index: int = Field(..., ge=0, le=7)
     scenario_text: str
     user_response: str = Field(..., min_length=2, max_length=300)
+    ai_memory_context: str = ""
 
 
 class CommunicatorRequest(BaseModel):
@@ -250,6 +266,7 @@ class CommunicatorRequest(BaseModel):
     core_colors: str
     armor_type: str
     is_student_entrepreneur: bool = False
+    ai_memory_context: str = ""
 
 
 class GoalResearchRequest(BaseModel):
@@ -261,6 +278,7 @@ class GoalResearchRequest(BaseModel):
     armor_type: str = "Red"
     is_student_entrepreneur: bool = False
     daily_free_hours: float = 3.0
+    ai_memory_context: str = ""
 
 
 class GoalAmplifyRequest(BaseModel):
@@ -271,6 +289,7 @@ class GoalAmplifyRequest(BaseModel):
     core_colors: str = "Green-Blue"
     armor_type: str = "Red"
     is_student_entrepreneur: bool = False
+    ai_memory_context: str = ""
 
 
 class CourseRepIngestRequest(BaseModel):
@@ -303,6 +322,7 @@ async def health_check():
         "gemini_configured": bool(GEMINI_API_KEY),
         "youtube_configured": bool(YOUTUBE_API_KEY),
         "supabase_configured": bool(SUPABASE_URL and SUPABASE_SERVICE_KEY),
+        "search_grounding_enabled": ENABLE_SEARCH_GROUNDING,
         "model": GEMINI_MODEL,
     }
 
@@ -316,6 +336,7 @@ async def score_write_in(req: WriteInScoreRequest):
         "Y (Yellow: charm, humor, finesse, social persuasion), "
         "G (Green: peace, calm, empathy, avoiding drama, harmony), "
         "B (Blue: receipts, proof, logic, rules, solitary precision).\n"
+        "If ai_memory_context is provided, use it to understand their personal background and nuance.\n"
         "For scenario_index 0..3 (external pressure), score mainly 'armor' (0-4 per color) and secondary 'core' (0-3). "
         "For scenario_index 4..7 (internal body check, battery drain, irritation, pressure-free reset), score mainly 'core' (0-4) and light 'armor' (0-1).\n"
         "Return strict JSON: "
@@ -329,7 +350,7 @@ async def score_write_in(req: WriteInScoreRequest):
 async def communicator_reply(req: CommunicatorRequest):
     sys_prompt = (
         "You are Core's Live Communicator for Nigerian university students and student-entrepreneurs. "
-        "Given the user's true Core colors, survival Armor, target person (lecturer, debtor, peer, client), and situation, "
+        "Given the user's true Core colors, survival Armor, optional imported ai_memory_context, target person (lecturer, debtor, peer, client), and situation, "
         "give them a tactical psychological move that protects their peace and dignity without sounding weak or triggering unnecessary war.\n"
         "Return strict JSON: "
         '{"tactical_read": "2-sentence explanation calibrated to their Core/Armor", '
@@ -373,7 +394,8 @@ async def parse_voice_goals(
 
 @app.post("/api/goals/research-10x")
 async def research_goal_10x(req: GoalResearchRequest):
-    cache_raw = f"{req.pillar}|{req.goal_title.strip().lower()}|{req.core_colors}|{req.armor_type}|{req.is_10x_focus}"
+    mem_hash = hashlib.sha256(req.ai_memory_context.encode("utf-8")).hexdigest()[:8] if req.ai_memory_context else "nomem"
+    cache_raw = f"{req.pillar}|{req.goal_title.strip().lower()}|{req.core_colors}|{req.armor_type}|{req.is_10x_focus}|{mem_hash}"
     cache_key = hashlib.sha256(cache_raw.encode("utf-8")).hexdigest()[:24]
 
     cached = await get_cached_research(cache_key)
@@ -400,10 +422,10 @@ async def research_goal_10x(req: GoalResearchRequest):
 
     sys_prompt = (
         "You are Core's Deep Research & 10X Student Execution Architect. "
-        "Use Google Search Grounding AND the provided YouTube practitioner transcripts to extract ONLY proven, objective real-world execution methods. "
+        "Use the provided YouTube practitioner transcripts and proven practitioner frameworks to extract ONLY objective, real-world execution methods. "
         "STRICTLY BAN generic blog advice ('work in 90-minute blocks', 'stay consistent', 'make a vision board').\n"
         f"{intensity_rule}\n"
-        "Calibrate every daily step to the student's true Core colors and survival Armor (explaining what will feel easy and what solo self-sabotage trap to block).\n"
+        "Calibrate every daily step to the student's true Core colors, survival Armor, and optional ai_memory_context (personal courses, hustles, struggles).\n"
         "Return ONLY valid JSON matching this exact structure:\n"
         "{\n"
         '  "textbook_trap": "What 95% of students waste time doing for this goal",\n'
@@ -428,7 +450,7 @@ async def research_goal_10x(req: GoalResearchRequest):
     plan = await call_gemini_json(
         sys_prompt,
         [{"text": prompt_text}],
-        use_search_grounding=True,
+        use_search_grounding=ENABLE_SEARCH_GROUNDING,
         temperature=0.25,
         timeout_sec=55.0,
     )
@@ -446,7 +468,7 @@ async def amplify_user_known_goal(req: GoalAmplifyRequest):
     sys_prompt = (
         "You are Core's 10X Strategy Amplifier and DISC Execution Coach. "
         "The student ALREADY knows what method they want to execute. DO NOT throw away or lecture over their chosen strategy. "
-        "Instead:\n"
+        "Use ai_memory_context if provided to ground examples in their real life.\n"
         "1) Respect their exact strategy and apply the 10X Rule to multiply its daily volume, leverage, or speed.\n"
         "2) Predict the exact moments their Core colors and Armor will cause them to stall, over-prepare, burn out, or abandon the plan.\n"
         "3) Output 7 concrete day-to-day execution steps built directly on top of their stated method, each with a friction shield and 2-minute fallback.\n"
@@ -610,6 +632,7 @@ async def dynamic_reschedule_day(
     sleep_time_hhmm: str = Form("23:00"),
     core_colors: str = Form("Green-Blue"),
     armor_type: str = Form("Red"),
+    ai_memory_context: str = Form(""),
     current_blocks_json: str = Form("[]"),
     upcoming_deadlines_json: str = Form("[]"),
     audio: Optional[UploadFile] = File(None),
@@ -635,7 +658,7 @@ async def dynamic_reschedule_day(
         "2. Work strictly within the remaining hours between current_time_hhmm and sleep_time_hhmm.\n"
         "3. Protect in strict priority order: (a) deadlines within 48 hours, (b) active 10X focus pillar task, (c) priority lecture reading chunk.\n"
         "4. Compress remaining flexible tasks into sharp 20-35 minute sprints OR cleanly roll low-priority maintenance tasks to tomorrow so the student finishes today feeling victorious instead of defeated.\n"
-        "5. Calibrate tone to their Core/Armor profile.\n"
+        "5. Calibrate tone to their Core/Armor profile and optional ai_memory_context.\n"
         "Return strict JSON:\n"
         "{\n"
         '  "understood_disruption": "1-sentence summary of what happened",\n'
@@ -656,6 +679,7 @@ async def dynamic_reschedule_day(
                     "sleep_time_hhmm": sleep_time_hhmm,
                     "core_colors": core_colors,
                     "armor_type": armor_type,
+                    "ai_memory_context": ai_memory_context,
                     "current_blocks": current_blocks,
                     "upcoming_deadlines": upcoming_deadlines,
                 }

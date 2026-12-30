@@ -13,12 +13,14 @@ import {
 } from 'lucide-react';
 import {
   AcademicItem,
+  AiMemoryProfile,
   DiagnosticResult,
   RescheduleEntry,
   ScheduleBlock,
   TimetableSlot,
 } from '../types/core';
 import { apiRescheduleDay } from '../lib/apiClient';
+import { formatAiMemoryForPrompt } from '../lib/aiBridge';
 import {
   addCalendarEventNativeOrIcs,
   scheduleNativeAlarm,
@@ -31,6 +33,7 @@ interface TodayCockpitProps {
   timetable: TimetableSlot[];
   academicItems: AcademicItem[];
   result: DiagnosticResult;
+  aiMemory: AiMemoryProfile | null;
   sleepTime: string;
   rescheduleLog: RescheduleEntry[];
   onToggleBlockDone: (blockId: string) => void;
@@ -43,6 +46,7 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
   blocks,
   academicItems,
   result,
+  aiMemory,
   sleepTime,
   rescheduleLog,
   onToggleBlockDone,
@@ -119,7 +123,7 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
     try {
       const blob = await recorderRef.current!.stop();
       setAudioBlob(blob);
-      setToastMsg('Voice note captured! Tap Recalculate My Day below.');
+      setToastMsg('Voice note captured! Tap Recalculate Remaining Hours below.');
     } catch (err: any) {
       setRescheduleError(err?.message || 'Failed to save audio.');
     }
@@ -144,6 +148,7 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
         sleepTimeHhmm: sleepTime,
         coreColors: result.coreLabel,
         armorType: result.armorLabel,
+        aiMemoryContext: formatAiMemoryForPrompt(aiMemory),
         currentBlocks: blocks,
         upcomingDeadlines,
       });
@@ -169,7 +174,6 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
 
   return (
     <div className="anim-enter">
-      {/* Header Telemetry & Prominent "Something Came Up" Trigger */}
       <div className="surface-card accent-border">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.75rem' }}>
           <div>
@@ -212,7 +216,6 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
           </label>
         </div>
 
-        {/* Dynamic "Something Came Up" Rescheduler Drawer */}
         {disruptionOpen && (
           <div className="inset-panel anim-enter" style={{ marginTop: '1rem', borderColor: 'var(--warn-amber)' }}>
             <span className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--warn-amber)', display: 'block', marginBottom: '0.35rem' }}>
@@ -275,7 +278,6 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
         )}
       </div>
 
-      {/* Latest Reschedule Summary */}
       {rescheduleLog.length > 0 && (
         <div className="surface-card" style={{ borderColor: 'var(--border-forest)' }}>
           <span className="kicker subtle" style={{ marginBottom: '0.35rem' }}>
@@ -293,7 +295,6 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
         </div>
       )}
 
-      {/* Time-Blocked Execution List */}
       {blocks.length === 0 ? (
         <div className="surface-card" style={{ textAlign: 'center', padding: '2rem 1.25rem' }}>
           <p style={{ color: 'var(--text-secondary)', marginBottom: '0.9rem' }}>

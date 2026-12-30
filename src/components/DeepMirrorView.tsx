@@ -10,7 +10,7 @@ import {
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
-import { DiagnosticResult, DiscColor, UserProfileMeta } from '../types/core';
+import { AiMemoryProfile, DiagnosticResult, DiscColor, UserProfileMeta } from '../types/core';
 import {
   ARMOR_PROFILES,
   CORE_ARCHETYPES,
@@ -20,12 +20,15 @@ import {
 import { getDynamicReferralUrl, renderShareCardToCanvas } from '../lib/shareCardCanvas';
 import { apiCommunicatorReply } from '../lib/apiClient';
 import { savePngToDevice, sharePngNative } from '../lib/nativeBridge';
+import { formatAiMemoryForPrompt } from '../lib/aiBridge';
 
 interface DeepMirrorViewProps {
   result: DiagnosticResult;
   profile: UserProfileMeta;
+  aiMemory: AiMemoryProfile | null;
   onConfirmFit: (fits: boolean) => void;
   onRetakeQuiz: () => void;
+  onOpenAiMemory: () => void;
   onProceedToGoals?: () => void;
   isOnboardingPreview?: boolean;
 }
@@ -33,8 +36,10 @@ interface DeepMirrorViewProps {
 export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
   result,
   profile,
+  aiMemory,
   onConfirmFit,
   onRetakeQuiz,
+  onOpenAiMemory,
   onProceedToGoals,
   isOnboardingPreview = false,
 }) => {
@@ -97,7 +102,6 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
       const msg = await sharePngNative(dataUrl, fileName, shareText);
       setShareNote(msg);
     } catch (err: any) {
-      // Fallback to saving directly to Gallery if user cancels or share fails
       try {
         const dataUrl = canvasRef.current.toDataURL('image/png');
         const msg = await savePngToDevice(dataUrl, fileName);
@@ -120,6 +124,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
         core_colors: result.coreLabel,
         armor_type: armorProfile.shortLabel,
         is_student_entrepreneur: isEntrepreneur,
+        ai_memory_context: formatAiMemoryForPrompt(aiMemory),
       });
       setCommOutput(res);
     } catch (err: any) {
@@ -156,6 +161,25 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
         </div>
       )}
 
+      {/* AI Memory Context Status Bar */}
+      <div className="surface-card" style={{ borderColor: aiMemory ? 'var(--border-forest)' : 'var(--border-subtle)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.65rem' }}>
+          <div style={{ flex: '1 1 220px' }}>
+            <span className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--accent-lime)', display: 'block', marginBottom: '0.2rem' }}>
+              {aiMemory ? `PERSONAL AI MEMORY ACTIVE (${aiMemory.sourceAi.toUpperCase()})` : 'PERSONAL AI MEMORY NOT CONNECTED'}
+            </span>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+              {aiMemory
+                ? aiMemory.summary
+                : 'Import your ChatGPT, Gemini, or Claude memory so Core calibrates your scripts, rescheduler, and 10X plans to your exact courses & hustles.'}
+            </p>
+          </div>
+          <button type="button" className="btn-secondary" onClick={onOpenAiMemory}>
+            <Sparkles size={14} /> {aiMemory ? 'Update Memory' : 'Connect My AI'}
+          </button>
+        </div>
+      </div>
+
       {/* Card 1: True Baseline (Core) */}
       <div className="surface-card accent-border">
         <span className="kicker">1. Who You Are When Nobody Is Trying To Play You (True Core)</span>
@@ -166,7 +190,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.93rem' }}>{coreProfile.coreNarrative}</p>
       </div>
 
-      {/* Card 2: Survival Shield (1-Color Armor or Adaptive Chameleon) */}
+      {/* Card 2: Survival Shield */}
       <div className="surface-card">
         <span className="kicker subtle">2. Who Campus & Hustle Forced You To Become (Survival Armor)</span>
         <h3 style={{ marginBottom: '0.5rem' }}>{armorProfile.name}</h3>
@@ -181,7 +205,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
         </div>
       </div>
 
-      {/* Card 3: Mask Split % & Trait Distribution Bars */}
+      {/* Card 3: Mask Split % & Bars */}
       <div className="surface-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.6rem' }}>
           <span className="kicker" style={{ marginBottom: 0 }}>

@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Zap } from 'lucide-react';
-import { BandwidthMood, StudentTrackType } from '../types/core';
+import { ArrowRight, CheckCircle2, Sparkles, Zap } from 'lucide-react';
+import { AiMemoryProfile, BandwidthMood, StudentTrackType } from '../types/core';
 import { LivingRadar } from './LivingRadar';
 
 interface LandingViewProps {
   studentType: StudentTrackType;
   mood: BandwidthMood;
+  aiMemory: AiMemoryProfile | null;
   onChangeStudentType: (t: StudentTrackType) => void;
   onChangeMood: (m: BandwidthMood) => void;
   onStartQuiz: () => void;
   onOpenAuth: () => void;
+  onOpenAiMemory: () => void;
 }
 
 const TENSION_TICKER = [
@@ -22,10 +24,12 @@ const TENSION_TICKER = [
 export const LandingView: React.FC<LandingViewProps> = ({
   studentType,
   mood,
+  aiMemory,
   onChangeStudentType,
   onChangeMood,
   onStartQuiz,
   onOpenAuth,
+  onOpenAiMemory,
 }) => {
   const [tickerIdx, setTickerIdx] = useState(0);
 
@@ -59,7 +63,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
         <div
           className="inset-panel font-mono"
           style={{
-            marginBottom: '1.35rem',
+            marginBottom: '1.25rem',
             borderStyle: 'dashed',
             borderColor: 'var(--border-forest)',
             color: 'var(--accent-lime)',
@@ -70,6 +74,45 @@ export const LandingView: React.FC<LandingViewProps> = ({
           }}
         >
           {TENSION_TICKER[tickerIdx]}
+        </div>
+
+        {/* Optional Hybrid AI Memory Supercharge */}
+        <div
+          className="inset-panel"
+          style={{
+            marginBottom: '1rem',
+            borderColor: aiMemory ? 'var(--accent-lime)' : 'var(--border-forest)',
+            background: aiMemory ? 'rgba(93, 214, 44, 0.08)' : 'rgba(51, 116, 24, 0.14)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+          }}
+        >
+          <div style={{ flex: '1 1 220px' }}>
+            <span className="font-mono" style={{ fontSize: '0.7rem', color: 'var(--accent-lime)', display: 'block', marginBottom: '0.2rem' }}>
+              {aiMemory ? (
+                <>
+                  <CheckCircle2 size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                  AI MEMORY CONNECTED ({aiMemory.sourceAi.toUpperCase()})
+                </>
+              ) : (
+                <>
+                  <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                  OPTIONAL — 30-SEC SUPERCHARGE
+                </>
+              )}
+            </span>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+              {aiMemory
+                ? aiMemory.summary
+                : 'Import what ChatGPT, Gemini, or Claude already knows about your courses & hustles for hyper-relatable scenarios and 10X plans.'}
+            </p>
+          </div>
+          <button type="button" className="btn-secondary" onClick={onOpenAiMemory}>
+            <Sparkles size={14} /> {aiMemory ? 'Edit AI Memory' : 'Connect My AI'}
+          </button>
         </div>
 
         {/* Step 1: Student Track Calibration */}

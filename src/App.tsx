@@ -4,11 +4,13 @@ import {
   GraduationCap,
   LogIn,
   Shield,
+  Sparkles,
   Target,
   UserCheck,
 } from 'lucide-react';
 import {
   AcademicItem,
+  AiMemoryProfile,
   AppTab,
   CoreAppState,
   DiscColor,
@@ -30,6 +32,7 @@ import {
 } from './lib/storage';
 import { initShareSheetListener } from './lib/nativeBridge';
 import { syncProfileToSupabase, syncTodayScheduleToSupabase } from './lib/supabaseClient';
+import { isSharedCoreMemoryPayload, parseMemoryBridgeJson } from './lib/aiBridge';
 import { CoreLogo } from './components/CoreLogo';
 import { LivingRadar } from './components/LivingRadar';
 import { LandingView } from './components/LandingView';
@@ -40,6 +43,7 @@ import { YearlyGoals10X } from './components/YearlyGoals10X';
 import { AcademicOS } from './components/AcademicOS';
 import { TodayCockpit } from './components/TodayCockpit';
 import { AuthModal } from './components/AuthModal';
+import { AiMemoryModal } from './components/AiMemoryModal';
 
 type StageView = 'landing' | 'quiz' | 'reveal' | 'mirror_onboarding' | 'os';
 
@@ -58,6 +62,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('today');
   const [pulseColor, setPulseColor] = useState<DiscColor | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [aiMemoryModalOpen, setAiMemoryModalOpen] = useState(false);
   const [pendingShare, setPendingShare] = useState<SharedIntentPayload | null>(null);
 
   const scenarios = useMemo(
@@ -69,10 +74,28 @@ export function App() {
     persistState(state);
   }, [state]);
 
-  // Listen for Android Share Sheet (WhatsApp messages, screenshots, PDFs)
+  // Listen for Android Share Sheet (WhatsApp messages, screenshots, PDFs, OR AI Memory JSON!)
   useEffect(() => {
     let cleanup = () => {};
     initShareSheetListener((payload) => {
+      if (payload.kind === 'text' && payload.text && isSharedCoreMemoryPayload(payload.text)) {
+        try {
+          const imported = parseMemoryBridgeJson(payload.text, 'other');
+          setState((prev) => ({
+            ...prev,
+            aiMemory: imported,
+            profile: {
+              ...prev.profile,
+              studentType: imported.studentEntrepreneurDetected ? 'student_entrepreneur' : prev.profile.studentType,
+            },
+          }));
+          setAiMemoryModalOpen(true);
+          return;
+        } catch {
+          // Fall through to AcademicOS if not valid memory JSON
+        }
+      }
+
       setPendingShare(payload);
       if (state.result) {
         setStage('os');
@@ -159,7 +182,6 @@ export function App() {
       if (exists) {
         next = prev.focusPillars.length > 1 ? prev.focusPillars.filter((p) => p !== pillar) : prev.focusPillars;
       } else {
-        // Enforce strict 1-2 active 10X focus pillars
         next = prev.focusPillars.length >= 2 ? [prev.focusPillars[1], pillar] : [...prev.focusPillars, pillar];
       }
       return { ...prev, focusPillars: next };
@@ -187,6 +209,17 @@ export function App() {
       }
       return updated;
     });
+  };
+
+  const handleSaveAiMemory = (memory: AiMemoryProfile) => {
+    setState((prev) => ({
+      ...prev,
+      aiMemory: memory,
+      profile: {
+        ...prev.profile,
+        studentType: memory.studentEntrepreneurDetected ? 'student_entrepreneur' : prev.profile.studentType,
+      },
+    }));
   };
 
   const isCockpitWide = stage === 'os';
@@ -226,6 +259,18 @@ export function App() {
         )}
 
         <div className="header-actions">
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => setAiMemoryModalOpen(true)}
+            style={{
+              borderColor: state.aiMemory ? 'var(--border-forest)' : undefined,
+              color: state.aiMemory ? 'var(--accent-lime)' : undefined,
+            }}
+          >
+            <Sparkles size={14} /> {state.aiMemory ? 'AI Memory' : 'Connect AI'}
+          </button>
+
           <button type="button" className="btn-ghost" onClick={() => setAuthModalOpen(true)}>
             {state.profile.email ? (
               <>
@@ -245,6 +290,7 @@ export function App() {
         <LandingView
           studentType={state.profile.studentType}
           mood={state.profile.mood}
+          aiMemory={state.aiMemory}
           onChangeStudentType={(studentType) =>
             setState((p) => ({ ...p, profile: { ...p.profile, studentType } }))
           }
@@ -259,6 +305,7 @@ export function App() {
             setStage('quiz');
           }}
           onOpenAuth={() => setAuthModalOpen(true)}
+          onOpenAiMemory={() => setAiMemoryModalOpen(true)}
         />
       )}
 
@@ -268,6 +315,7 @@ export function App() {
           scenarios={scenarios}
           step={state.quizStep}
           answers={state.answers}
+          aiMemory={state.aiMemory}
           onAnswer={handleQuizAnswer}
           onBack={() =>
             setState((p) => ({ ...p, quizStep: Math.max(0, p.quizStep - 1) }))
@@ -275,7 +323,7 @@ export function App() {
         />
       )}
 
-      {/* STAGE 3: 3-SECOND UNMASKING REVEAL */}
+      {/* STAGE 3: UNMASKING REVEAL */}
       {stage === 'reveal' && state.result && (
         <UnmaskingReveal
           result={state.result}
@@ -288,6 +336,7 @@ export function App() {
         <DeepMirrorView
           result={state.result}
           profile={state.profile}
+          aiMemory={state.aiMemory}
           isOnboardingPreview
           onConfirmFit={(fitConfirmed) =>
             setState((p) => ({
@@ -304,6 +353,7 @@ export function App() {
             }));
             setStage('quiz');
           }}
+          onOpenAiMemory={() => setAiMemoryModalOpen(true)}
           onProceedToGoals={() => {
             setStage('os');
             setActiveTab('goals');
@@ -311,10 +361,9 @@ export function App() {
         />
       )}
 
-      {/* STAGE 5: FULL STUDENT EXECUTION OS (2-COL DESKTOP COCKPIT + MOBILE BOTTOM NAV) */}
+      {/* STAGE 5: FULL STUDENT EXECUTION OS */}
       {stage === 'os' && state.result && (
         <div className="cockpit-grid">
-          {/* Sticky Left Pane on Desktop (Hidden on compact mobile when not on Mirror) */}
           <aside className="cockpit-left-sticky">
             <div className="surface-card accent-border">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
@@ -352,7 +401,6 @@ export function App() {
             </div>
           </aside>
 
-          {/* Main Active Workspace */}
           <main>
             {activeTab === 'today' && (
               <TodayCockpit
@@ -360,6 +408,7 @@ export function App() {
                 timetable={state.timetable}
                 academicItems={state.academicItems}
                 result={state.result}
+                aiMemory={state.aiMemory}
                 sleepTime={state.sleepTime}
                 rescheduleLog={state.rescheduleLog}
                 onToggleBlockDone={handleToggleBlockDone}
@@ -388,6 +437,7 @@ export function App() {
                 focusPillars={state.focusPillars}
                 result={state.result}
                 profile={state.profile}
+                aiMemory={state.aiMemory}
                 onToggleFocusPillar={handleToggleFocusPillar}
                 onAddGoals={(newGoals: YearlyGoal[]) =>
                   setState((prev) => ({ ...prev, goals: [...newGoals, ...prev.goals] }))
@@ -457,6 +507,7 @@ export function App() {
               <DeepMirrorView
                 result={state.result}
                 profile={state.profile}
+                aiMemory={state.aiMemory}
                 onConfirmFit={(fitConfirmed) =>
                   setState((p) => ({
                     ...p,
@@ -472,6 +523,7 @@ export function App() {
                   }));
                   setStage('quiz');
                 }}
+                onOpenAiMemory={() => setAiMemoryModalOpen(true)}
               />
             )}
           </main>
@@ -521,6 +573,16 @@ export function App() {
             return next;
           });
         }}
+      />
+
+      {/* Hybrid AI Memory Import Modal */}
+      <AiMemoryModal
+        open={aiMemoryModalOpen}
+        studentType={state.profile.studentType}
+        aiMemory={state.aiMemory}
+        onClose={() => setAiMemoryModalOpen(false)}
+        onSaveMemory={handleSaveAiMemory}
+        onClearMemory={() => setState((prev) => ({ ...prev, aiMemory: null }))}
       />
     </div>
   );

@@ -30,6 +30,7 @@ export async function apiCheckHealth(): Promise<{
   status: string;
   gemini_configured: boolean;
   youtube_configured: boolean;
+  search_grounding_enabled?: boolean;
 }> {
   const resp = await fetch(`${API_BASE}/api/health`);
   return parseJsonOrThrow(resp);
@@ -39,6 +40,7 @@ export async function apiScoreWriteIn(params: {
   scenario_index: number;
   scenario_text: string;
   user_response: string;
+  ai_memory_context?: string;
 }) {
   const resp = await fetch(`${API_BASE}/api/diagnostic/score-writein`, {
     method: 'POST',
@@ -54,6 +56,7 @@ export async function apiCommunicatorReply(params: {
   core_colors: string;
   armor_type: string;
   is_student_entrepreneur: boolean;
+  ai_memory_context?: string;
 }): Promise<{ tactical_read: string; exact_script: string; do_not_do: string }> {
   const resp = await fetch(`${API_BASE}/api/communicator/reply`, {
     method: 'POST',
@@ -92,6 +95,7 @@ export async function apiResearchGoal10X(params: {
   armor_type: string;
   is_student_entrepreneur: boolean;
   daily_free_hours: number;
+  ai_memory_context?: string;
 }): Promise<{ plan: GoalPlanPayload; youtube_sources: YouTubeSource[]; cached: boolean }> {
   const resp = await fetch(`${API_BASE}/api/goals/research-10x`, {
     method: 'POST',
@@ -109,6 +113,7 @@ export async function apiAmplifyGoal10X(params: {
   core_colors: string;
   armor_type: string;
   is_student_entrepreneur: boolean;
+  ai_memory_context?: string;
 }): Promise<{ plan: GoalPlanPayload; youtube_sources: YouTubeSource[] }> {
   const resp = await fetch(`${API_BASE}/api/goals/amplify-10x`, {
     method: 'POST',
@@ -182,6 +187,7 @@ export async function apiRescheduleDay(params: {
   sleepTimeHhmm: string;
   coreColors: string;
   armorType: string;
+  aiMemoryContext?: string;
   currentBlocks: ScheduleBlock[];
   upcomingDeadlines: any[];
 }): Promise<{
@@ -196,6 +202,7 @@ export async function apiRescheduleDay(params: {
   form.append('sleep_time_hhmm', params.sleepTimeHhmm);
   form.append('core_colors', params.coreColors);
   form.append('armor_type', params.armorType);
+  form.append('ai_memory_context', params.aiMemoryContext || '');
   form.append('current_blocks_json', JSON.stringify(params.currentBlocks));
   form.append('upcoming_deadlines_json', JSON.stringify(params.upcomingDeadlines));
   if (params.audioBlob) {

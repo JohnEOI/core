@@ -10,12 +10,30 @@ export type ExternalAiProvider = 'chatgpt' | 'gemini' | 'claude';
 export interface AiMemoryProfile {
   sourceAi: ExternalAiProvider | 'other';
   importedAt: string;
+  academicLevel?: string;
+  universityAndDept?: string;
   summary: string;
   coursesOrMajor: string[];
   sideHustlesOrSkills: string[];
+  activeProjects?: string[];
   recurringStruggles: string[];
   activeGoals: string[];
+  keyPeopleAndDynamics?: string[];
+  extraNotes?: string;
   studentEntrepreneurDetected?: boolean;
+}
+
+export interface PersonalizedOptionText {
+  headline: string;
+  desc: string;
+}
+
+export interface PersonalizedScenarioPatch {
+  id: number; // 1..8
+  title: string;
+  scenario: string;
+  prompt: string;
+  options?: PersonalizedOptionText[];
 }
 
 export interface DiscVector {
@@ -38,6 +56,7 @@ export interface StudentScenario {
   title: string;
   scenario: string;
   prompt: string;
+  isPersonalized?: boolean;
   options: QuizOption[];
 }
 
@@ -193,6 +212,7 @@ export interface UserProfileMeta {
 export interface CoreAppState {
   profile: UserProfileMeta;
   aiMemory: AiMemoryProfile | null;
+  customScenarios: PersonalizedScenarioPatch[];
   quizStep: number;
   answers: (QuizAnswer | null)[];
   inProgressQuiz: boolean;

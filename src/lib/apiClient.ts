@@ -1,6 +1,7 @@
 import {
   GoalPillar,
   GoalPlanPayload,
+  PersonalizedScenarioPatch,
   ScheduleBlock,
   TimetableSlot,
   YouTubeSource,
@@ -33,6 +34,20 @@ export async function apiCheckHealth(): Promise<{
   search_grounding_enabled?: boolean;
 }> {
   const resp = await fetch(`${API_BASE}/api/health`);
+  return parseJsonOrThrow(resp);
+}
+
+export async function apiPersonalizeScenarios(params: {
+  ai_memory_context: string;
+  student_type: string;
+  academic_level?: string;
+  university_and_dept?: string;
+}): Promise<{ custom_scenarios: PersonalizedScenarioPatch[] }> {
+  const resp = await fetch(`${API_BASE}/api/diagnostic/personalize-scenarios`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
   return parseJsonOrThrow(resp);
 }
 

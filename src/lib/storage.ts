@@ -103,6 +103,7 @@ export function createDefaultState(): CoreAppState {
       actionToPlanScore: 0,
     },
     aiMemory: null,
+    customScenarios: [],
     quizStep: 0,
     answers: new Array(8).fill(null),
     inProgressQuiz: false,
@@ -131,6 +132,7 @@ export function loadPersistedState(): CoreAppState {
         ...parsed,
         profile: { ...defaults.profile, ...(parsed.profile || {}) },
         aiMemory: parsed.aiMemory ?? null,
+        customScenarios: Array.isArray(parsed.customScenarios) ? parsed.customScenarios : [],
       };
     } catch {}
   }

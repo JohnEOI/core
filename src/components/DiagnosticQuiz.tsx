@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Loader2, PenLine, Sparkles } from 'lucide-react';
+import { ArrowLeft, Loader2, PenLine, Sparkles, Wand2 } from 'lucide-react';
 import { AiMemoryProfile, DiscColor, QuizAnswer, StudentScenario } from '../types/core';
 import { triggerLightHaptic } from '../lib/nativeBridge';
 import { apiScoreWriteIn } from '../lib/apiClient';
 import { scoreWriteInLocally } from '../lib/scoringEngine';
-import { buildScenarioPersonalizationTip, formatAiMemoryForPrompt } from '../lib/aiBridge';
+import { formatAiMemoryForPrompt } from '../lib/aiBridge';
 
 interface DiagnosticQuizProps {
   scenarios: StudentScenario[];
@@ -13,6 +13,7 @@ interface DiagnosticQuizProps {
   aiMemory: AiMemoryProfile | null;
   onAnswer: (stepIdx: number, answer: QuizAnswer, pulseColor: DiscColor) => void;
   onBack: () => void;
+  onOpenScenarioEditor: () => void;
 }
 
 const LETTERS = ['A', 'B', 'C', 'D'];
@@ -24,6 +25,7 @@ export const DiagnosticQuiz: React.FC<DiagnosticQuizProps> = ({
   aiMemory,
   onAnswer,
   onBack,
+  onOpenScenarioEditor,
 }) => {
   const current = scenarios[step];
   const existing = answers[step];
@@ -34,7 +36,6 @@ export const DiagnosticQuiz: React.FC<DiagnosticQuizProps> = ({
 
   const ratio = (step + 1) / scenarios.length;
   const progressPct = Math.round(14 + Math.pow(ratio, 0.75) * 86);
-  const memoryTip = buildScenarioPersonalizationTip(aiMemory, step);
 
   const pickChoice = async (optIdx: number) => {
     await triggerLightHaptic();
@@ -85,35 +86,65 @@ export const DiagnosticQuiz: React.FC<DiagnosticQuizProps> = ({
       </div>
 
       <div className="surface-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.6rem' }}>
           <span className="font-mono" style={{ fontSize: '0.74rem', color: 'var(--accent-lime)', textTransform: 'uppercase' }}>
             {current.title}
           </span>
-          <span className="font-mono" style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-            0{step + 1} / 0{scenarios.length}
-          </span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+            {current.isPersonalized && (
+              <span
+                className="font-mono"
+                style={{
+                  fontSize: '0.66rem',
+                  color: 'var(--accent-lime)',
+                  background: 'var(--accent-lime-soft)',
+                  border: '1px solid rgba(93, 214, 44, 0.3)',
+                  padding: '0.15rem 0.45rem',
+                  borderRadius: 99,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <Sparkles size={10} /> TAILORED TO YOU
+              </span>
+            )}
+            <span className="font-mono" style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+              0{step + 1} / 0{scenarios.length}
+            </span>
+          </div>
         </div>
 
-        <h2 style={{ marginBottom: '0.75rem', fontSize: 'clamp(1.45rem, 3vw, 1.85rem)', lineHeight: 1.24 }}>
+        <h2 style={{ marginBottom: '0.75rem', fontSize: 'clamp(1.42rem, 3vw, 1.82rem)', lineHeight: 1.24 }}>
           {current.scenario}
         </h2>
 
-        {memoryTip && (
+        {/* If user imported memory but hasn't rewritten the 8 scenarios yet, offer a 1-tap rewrite button instead of a fake tip */}
+        {aiMemory && !current.isPersonalized && (
           <div
             className="inset-panel"
             style={{
-              marginBottom: '0.85rem',
+              marginBottom: '0.9rem',
               padding: '0.65rem 0.85rem',
               borderColor: 'var(--border-forest)',
               display: 'flex',
+              justifyContent: 'space-between',
               alignItems: 'center',
+              flexWrap: 'wrap',
               gap: '0.5rem',
-              fontSize: '0.82rem',
-              color: 'var(--accent-lime)',
             }}
           >
-            <Sparkles size={14} style={{ flexShrink: 0 }} />
-            <span>{memoryTip}</span>
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+              Your AI memory is loaded, but these are still the default scenarios.
+            </span>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={onOpenScenarioEditor}
+              style={{ minHeight: 32, padding: '0.2rem 0.65rem', fontSize: '0.74rem', color: 'var(--accent-lime)', borderColor: 'var(--border-forest)' }}
+            >
+              <Wand2 size={12} /> Rewrite All 8 Now
+            </button>
           </div>
         )}
 
@@ -190,7 +221,7 @@ export const DiagnosticQuiz: React.FC<DiagnosticQuizProps> = ({
               <span>
                 {existing?.type === 'custom' && existing.text
                   ? `“${existing.text}”`
-                  : 'Write exactly what you would do or say in English or Pidgin. Scored by AI when online.'}
+                  : 'Write exactly what you would do or say in English or Pidgin. Scored by AI using your memory when online.'}
               </span>
             </div>
           </button>
@@ -232,13 +263,13 @@ export const DiagnosticQuiz: React.FC<DiagnosticQuizProps> = ({
           </div>
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.35rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.35rem', flexWrap: 'wrap', gap: '0.5rem' }}>
           <button type="button" className="btn-ghost" disabled={step === 0} onClick={onBack}>
             <ArrowLeft size={14} /> Previous
           </button>
-          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-            Progress auto-saved on reload
-          </span>
+          <button type="button" className="btn-ghost" onClick={onOpenScenarioEditor}>
+            <Wand2 size={13} /> Edit / Customize Scenarios
+          </button>
         </div>
       </div>
     </div>

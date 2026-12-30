@@ -15,6 +15,7 @@ import {
   CoreAppState,
   DiscColor,
   GoalPillar,
+  PersonalizedScenarioPatch,
   QuizAnswer,
   RescheduleEntry,
   ScheduleBlock,
@@ -22,7 +23,7 @@ import {
   TimetableSlot,
   YearlyGoal,
 } from './types/core';
-import { getStudentScenarios } from './data/studentScenarios';
+import { resolveActiveScenarios } from './data/studentScenarios';
 import { ARMOR_PROFILES, CORE_ARCHETYPES } from './data/discProfiles';
 import { computeDiagnosticResult } from './lib/scoringEngine';
 import {
@@ -32,7 +33,7 @@ import {
 } from './lib/storage';
 import { initShareSheetListener } from './lib/nativeBridge';
 import { syncProfileToSupabase, syncTodayScheduleToSupabase } from './lib/supabaseClient';
-import { isSharedCoreMemoryPayload, parseMemoryBridgeJson } from './lib/aiBridge';
+import { isSharedCoreMemoryPayload, parseMemoryAndScenariosBridgeJson } from './lib/aiBridge';
 import { CoreLogo } from './components/CoreLogo';
 import { LivingRadar } from './components/LivingRadar';
 import { LandingView } from './components/LandingView';
@@ -63,36 +64,43 @@ export function App() {
   const [pulseColor, setPulseColor] = useState<DiscColor | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [aiMemoryModalOpen, setAiMemoryModalOpen] = useState(false);
+  const [aiMemoryModalTab, setAiMemoryModalTab] = useState<'import' | 'edit' | 'scenarios' | undefined>(undefined);
   const [pendingShare, setPendingShare] = useState<SharedIntentPayload | null>(null);
 
   const scenarios = useMemo(
-    () => getStudentScenarios(state.profile.studentType),
-    [state.profile.studentType]
+    () => resolveActiveScenarios(state.profile.studentType, state.customScenarios),
+    [state.profile.studentType, state.customScenarios]
   );
 
   useEffect(() => {
     persistState(state);
   }, [state]);
 
-  // Listen for Android Share Sheet (WhatsApp messages, screenshots, PDFs, OR AI Memory JSON!)
+  const openAiMemoryModal = (tab?: 'import' | 'edit' | 'scenarios') => {
+    setAiMemoryModalTab(tab);
+    setAiMemoryModalOpen(true);
+  };
+
+  // Listen for Android Share Sheet (WhatsApp messages, screenshots, PDFs, OR AI Memory / Custom Scenarios JSON)
   useEffect(() => {
     let cleanup = () => {};
     initShareSheetListener((payload) => {
       if (payload.kind === 'text' && payload.text && isSharedCoreMemoryPayload(payload.text)) {
         try {
-          const imported = parseMemoryBridgeJson(payload.text, 'other');
+          const { memory, customScenarios } = parseMemoryAndScenariosBridgeJson(payload.text, 'other');
           setState((prev) => ({
             ...prev,
-            aiMemory: imported,
+            aiMemory: memory || prev.aiMemory,
+            customScenarios: customScenarios.length > 0 ? customScenarios : prev.customScenarios,
             profile: {
               ...prev.profile,
-              studentType: imported.studentEntrepreneurDetected ? 'student_entrepreneur' : prev.profile.studentType,
+              studentType: memory?.studentEntrepreneurDetected ? 'student_entrepreneur' : prev.profile.studentType,
             },
           }));
-          setAiMemoryModalOpen(true);
+          openAiMemoryModal(memory ? 'edit' : 'scenarios');
           return;
         } catch {
-          // Fall through to AcademicOS if not valid memory JSON
+          // Fall through to AcademicOS if not valid JSON
         }
       }
 
@@ -211,10 +219,15 @@ export function App() {
     });
   };
 
-  const handleSaveAiMemory = (memory: AiMemoryProfile) => {
+  const handleSaveAiMemory = (
+    memory: AiMemoryProfile,
+    importedScenarios?: PersonalizedScenarioPatch[]
+  ) => {
     setState((prev) => ({
       ...prev,
       aiMemory: memory,
+      customScenarios:
+        importedScenarios && importedScenarios.length > 0 ? importedScenarios : prev.customScenarios,
       profile: {
         ...prev.profile,
         studentType: memory.studentEntrepreneurDetected ? 'student_entrepreneur' : prev.profile.studentType,
@@ -262,7 +275,7 @@ export function App() {
           <button
             type="button"
             className="btn-ghost"
-            onClick={() => setAiMemoryModalOpen(true)}
+            onClick={() => openAiMemoryModal(state.aiMemory ? 'edit' : 'import')}
             style={{
               borderColor: state.aiMemory ? 'var(--border-forest)' : undefined,
               color: state.aiMemory ? 'var(--accent-lime)' : undefined,
@@ -291,6 +304,7 @@ export function App() {
           studentType={state.profile.studentType}
           mood={state.profile.mood}
           aiMemory={state.aiMemory}
+          customScenarios={state.customScenarios}
           onChangeStudentType={(studentType) =>
             setState((p) => ({ ...p, profile: { ...p.profile, studentType } }))
           }
@@ -305,7 +319,7 @@ export function App() {
             setStage('quiz');
           }}
           onOpenAuth={() => setAuthModalOpen(true)}
-          onOpenAiMemory={() => setAiMemoryModalOpen(true)}
+          onOpenAiMemory={(t) => openAiMemoryModal(t)}
         />
       )}
 
@@ -320,6 +334,7 @@ export function App() {
           onBack={() =>
             setState((p) => ({ ...p, quizStep: Math.max(0, p.quizStep - 1) }))
           }
+          onOpenScenarioEditor={() => openAiMemoryModal('scenarios')}
         />
       )}
 
@@ -353,7 +368,7 @@ export function App() {
             }));
             setStage('quiz');
           }}
-          onOpenAiMemory={() => setAiMemoryModalOpen(true)}
+          onOpenAiMemory={() => openAiMemoryModal('edit')}
           onProceedToGoals={() => {
             setStage('os');
             setActiveTab('goals');
@@ -523,7 +538,7 @@ export function App() {
                   }));
                   setStage('quiz');
                 }}
-                onOpenAiMemory={() => setAiMemoryModalOpen(true)}
+                onOpenAiMemory={() => openAiMemoryModal('edit')}
               />
             )}
           </main>
@@ -575,14 +590,21 @@ export function App() {
         }}
       />
 
-      {/* Hybrid AI Memory Import Modal */}
+      {/* Deep AI Memory & Custom Scenarios Modal */}
       <AiMemoryModal
         open={aiMemoryModalOpen}
+        initialTab={aiMemoryModalTab}
         studentType={state.profile.studentType}
         aiMemory={state.aiMemory}
+        customScenarios={state.customScenarios}
         onClose={() => setAiMemoryModalOpen(false)}
         onSaveMemory={handleSaveAiMemory}
-        onClearMemory={() => setState((prev) => ({ ...prev, aiMemory: null }))}
+        onUpdateCustomScenarios={(customScenarios) =>
+          setState((prev) => ({ ...prev, customScenarios }))
+        }
+        onClearMemory={() =>
+          setState((prev) => ({ ...prev, aiMemory: null, customScenarios: [] }))
+        }
       />
     </div>
   );

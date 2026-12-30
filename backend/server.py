@@ -29,8 +29,8 @@ ENABLE_SEARCH_GROUNDING = os.getenv("ENABLE_SEARCH_GROUNDING", "false").lower() 
 
 app = FastAPI(
     title="Core Student Execution OS API",
-    version="1.1.0",
-    description="Hybrid AI backend for Core: Voice parsing, Free-tier YouTube 10X research, AI Memory enrichment, Course-Rep & PDF ingestion, Active Recall testing, and Dynamic Rescheduling.",
+    version="1.2.0",
+    description="Hybrid AI backend for Core: Deep Memory Scenario Personalization, Voice parsing, Free-tier YouTube 10X research, Course-Rep & PDF ingestion, Active Recall testing, and Dynamic Rescheduling.",
 )
 
 app.add_middleware(
@@ -63,7 +63,7 @@ async def call_gemini_json(
     parts: List[Dict[str, Any]],
     use_search_grounding: bool = False,
     temperature: float = 0.25,
-    timeout_sec: float = 45.0,
+    timeout_sec: float = 55.0,
 ) -> Dict[str, Any]:
     if not GEMINI_API_KEY:
         raise HTTPException(
@@ -95,7 +95,7 @@ async def call_gemini_json(
     if resp.status_code == 429:
         raise HTTPException(
             status_code=429,
-            detail="Free-tier rate limit reached right now. Wait 60 seconds and retry, or tap 'Run in My Own AI' for unlimited free research.",
+            detail="Free-tier rate limit reached right now. Wait 60 seconds and retry, or use 'My Own AI' for unlimited free generation.",
         )
 
     if resp.status_code != 200:
@@ -260,6 +260,13 @@ class WriteInScoreRequest(BaseModel):
     ai_memory_context: str = ""
 
 
+class PersonalizeScenariosRequest(BaseModel):
+    ai_memory_context: str = Field(..., min_length=10, max_length=4500)
+    student_type: str = "campus"
+    academic_level: str = ""
+    university_and_dept: str = ""
+
+
 class CommunicatorRequest(BaseModel):
     target_type: str = Field(..., description="lecturer | debtor | peer | client")
     situation: str = Field(..., min_length=3, max_length=400)
@@ -327,6 +334,33 @@ async def health_check():
     }
 
 
+@app.post("/api/diagnostic/personalize-scenarios")
+async def personalize_scenarios(req: PersonalizeScenariosRequest):
+    sys_prompt = (
+        "You are Core's Behavioral Diagnostic Writer. Rewrite ALL 8 student DISC diagnostic scenarios so they feel uncannily "
+        "specific to this exact student's real academic level, department/courses, projects, side hustles/agency/clients, "
+        "and recurring struggles from ai_memory_context.\n"
+        "CRITICAL: You MUST preserve the exact psychological test structure AND the exact behavioral order of the 4 options (index 0, 1, 2, 3) for every scenario so our DISC scoring vectors stay mathematically accurate:\n"
+        "- id 1 (Money/Balance Flex): Opt0=Forced hard ultimatum/craze (Core G/Armor R), Opt1=Sweet-talk & finesse for half now (Core B/Armor Y), Opt2=Swallow it/no wahala to avoid drama (Core G/Armor G), Opt3=Cold screenshots & receipts without shouting (Core B/Armor B).\n"
+        "- id 2 (High-Stakes Blame-Shift in Defense/Partner Call): Opt0=Expose lie on the spot (R/R), Opt1=Charm authority first & handle teammate outside (R/Y), Opt2=Stay quiet so group doesn't fail (G/G), Opt3=Open laptop & show timestamped proof/commits (B/B).\n"
+        "- id 3 (3:50 PM Deadline/Clearance Bottleneck): Opt0=Step to front & push by command (R/R), Opt1=Warm smile & hail gatekeeper to finesse front (G/Y), Opt2=Ensure every document/requirement is 100% watertight (B/B), Opt3=Hate chaos inside but force hard face to beat deadline (B/R).\n"
+        "- id 4 (11:30 PM Power/Laptop/Deadline Crash): Opt0=Take full command & set hard timers (R/R), Opt1=Earphones on, move to quiet corner & fix solo (B/B), Opt2=Calm everyone down while absorbing tension (G/G), Opt3=Crack joke to kill tension & invent clever shortcut (Y/Y).\n"
+        "- id 5 (10:00 PM Body Check After Winning a Hard Boundary): Opt0=Normal day, moved on in 5 mins (R), Opt1=Won outside but heavy & drained inside (G), Opt2=Still replaying & designing a system/rule (B), Opt3=Calling a friend to gist & laugh it off (Y).\n"
+        "- id 6 (What Drains Battery Fastest): Opt0=Fake social packaging & small talk for hours (B/G), Opt1=Constantly acting as the wicked enforcer (G/B), Opt2=Locked alone in silent room on dry repetitive work (Y/R), Opt3=Slow emotional group meetings where nobody decides (R/Y).\n"
+        "- id 7 (Who Irritates You Fastest): Opt0=Small-power bully/oppressor (G/B), Opt1=All-mouth zero-execution 'audio' guru (B/R), Opt2=Non-stop excuse maker (R/Y), Opt3=Cold rigid killjoy hoarding info (Y/G).\n"
+        "- id 8 (Pressure-Free Dream/Soft-Life Reset): Opt0=Drop the hard-guy face forever & live calm (G), Opt1=Mute crowd & build deep systems in peace (B), Opt2=Go full boss mode on massive ambitions (R), Opt3=Enjoy life, travel & connect openly without paranoia (Y).\n"
+        "Use their EXACT academic level, real courses, real projects, real clients/skills, and Nigerian campus/hustle flavor naturally. Do NOT use generic placeholders.\n"
+        "Return strict JSON:\n"
+        '{"custom_scenarios": [{"id": 1, "title": "Scenario 01 — ...", "scenario": "Vivid 3-4 sentence situation...", "prompt": "Direct question", "options": [{"headline": "...", "desc": "..."}, {"headline": "...", "desc": "..."}, {"headline": "...", "desc": "..."}, {"headline": "...", "desc": "..."}]}]}'
+    )
+    return await call_gemini_json(
+        sys_prompt,
+        [{"text": json.dumps(req.model_dump())}],
+        temperature=0.45,
+        timeout_sec=60.0,
+    )
+
+
 @app.post("/api/diagnostic/score-writein")
 async def score_write_in(req: WriteInScoreRequest):
     sys_prompt = (
@@ -376,7 +410,7 @@ async def parse_voice_goals(
 
     sys_prompt = (
         "You are Core's student voice-note goal parser. Listen carefully to the student's voice note "
-        "(handle Nigerian accents, Pidgin, course codes like MEE 312, Naira/Dollar amounts, and academic terms accurately).\n"
+        "(handle Nigerian accents, Pidgin, course codes like MEE 412, Naira/Dollar amounts, and academic terms accurately).\n"
         "Extract EVERY distinct yearly goal they mention and categorize each into one of the 4 pillars: "
         "'personal', 'financial', 'mental', 'social'. "
         "Also detect if they already described a specific strategy they want to use ('user_known') or need Core to research the proven path ('research').\n"
@@ -425,7 +459,7 @@ async def research_goal_10x(req: GoalResearchRequest):
         "Use the provided YouTube practitioner transcripts and proven practitioner frameworks to extract ONLY objective, real-world execution methods. "
         "STRICTLY BAN generic blog advice ('work in 90-minute blocks', 'stay consistent', 'make a vision board').\n"
         f"{intensity_rule}\n"
-        "Calibrate every daily step to the student's true Core colors, survival Armor, and optional ai_memory_context (personal courses, hustles, struggles).\n"
+        "Calibrate every daily step to the student's true Core colors, survival Armor, and optional ai_memory_context (personal level, courses, projects, hustles, struggles).\n"
         "Return ONLY valid JSON matching this exact structure:\n"
         "{\n"
         '  "textbook_trap": "What 95% of students waste time doing for this goal",\n'
@@ -500,7 +534,7 @@ async def ingest_course_rep_message(req: CourseRepIngestRequest):
         "Also generate 2 to 4 backward-scheduled prep blocks leading up to the deadline so the student finishes cleanly BEFORE the rush (avoiding locked timetable slots if provided).\n"
         "Return strict JSON:\n"
         "{\n"
-        '  "course_code": "e.g. MEE 314",\n'
+        '  "course_code": "e.g. MEE 414",\n'
         '  "item_type": "assignment|test|exam|lecture_note",\n'
         '  "title": "Clear short title",\n'
         '  "due_at_iso": "YYYY-MM-DDTHH:MM:SS (best resolved future timestamp)",\n'

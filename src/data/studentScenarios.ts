@@ -1,4 +1,8 @@
-import { StudentScenario, StudentTrackType } from '../types/core';
+import {
+  PersonalizedScenarioPatch,
+  StudentScenario,
+  StudentTrackType,
+} from '../types/core';
 
 const SHARED_OPTIONS: StudentScenario['options'][] = [
   // Q1 Options
@@ -360,6 +364,50 @@ export function getStudentScenarios(studentType: StudentTrackType): StudentScena
     title: item.title,
     scenario: item.scenario,
     prompt: item.prompt,
+    isPersonalized: false,
     options: SHARED_OPTIONS[idx],
   }));
+}
+
+/**
+ * Merges personalized scenarios (from user's own AI, Core backend, or manual edits)
+ * onto the base scenarios while strictly preserving the mathematically calibrated
+ * DISC Core/Armor/Friction scoring weights for options A–D.
+ */
+export function resolveActiveScenarios(
+  studentType: StudentTrackType,
+  customScenarios: PersonalizedScenarioPatch[] = []
+): StudentScenario[] {
+  const base = getStudentScenarios(studentType);
+  if (!Array.isArray(customScenarios) || customScenarios.length === 0) {
+    return base;
+  }
+
+  return base.map((baseItem, idx) => {
+    const patch = customScenarios.find((c) => Number(c.id) === idx + 1) || customScenarios[idx];
+    if (!patch || !patch.scenario || !patch.scenario.trim()) {
+      return baseItem;
+    }
+
+    const mergedOptions = baseItem.options.map((baseOpt, oIdx) => {
+      const customOpt = patch.options?.[oIdx];
+      if (!customOpt || (!customOpt.headline?.trim() && !customOpt.desc?.trim())) {
+        return baseOpt;
+      }
+      return {
+        ...baseOpt,
+        headline: customOpt.headline?.trim() || baseOpt.headline,
+        desc: customOpt.desc?.trim() || baseOpt.desc,
+      };
+    });
+
+    return {
+      ...baseItem,
+      title: patch.title?.trim() || baseItem.title,
+      scenario: patch.scenario.trim(),
+      prompt: patch.prompt?.trim() || baseItem.prompt,
+      isPersonalized: true,
+      options: mergedOptions,
+    };
+  });
 }

@@ -1,17 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, CheckCircle2, Sparkles, Zap } from 'lucide-react';
-import { AiMemoryProfile, BandwidthMood, StudentTrackType } from '../types/core';
+import { ArrowRight, CheckCircle2, Edit3, Sparkles, Wand2, Zap } from 'lucide-react';
+import {
+  AiMemoryProfile,
+  BandwidthMood,
+  PersonalizedScenarioPatch,
+  StudentTrackType,
+} from '../types/core';
 import { LivingRadar } from './LivingRadar';
 
 interface LandingViewProps {
   studentType: StudentTrackType;
   mood: BandwidthMood;
   aiMemory: AiMemoryProfile | null;
+  customScenarios: PersonalizedScenarioPatch[];
   onChangeStudentType: (t: StudentTrackType) => void;
   onChangeMood: (m: BandwidthMood) => void;
   onStartQuiz: () => void;
   onOpenAuth: () => void;
-  onOpenAiMemory: () => void;
+  onOpenAiMemory: (initialTab?: 'import' | 'edit' | 'scenarios') => void;
 }
 
 const TENSION_TICKER = [
@@ -25,6 +31,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
   studentType,
   mood,
   aiMemory,
+  customScenarios,
   onChangeStudentType,
   onChangeMood,
   onStartQuiz,
@@ -39,6 +46,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
     }, 3600);
     return () => window.clearInterval(id);
   }, []);
+
+  const customCount = customScenarios.length;
 
   return (
     <div className="anim-enter">
@@ -59,7 +68,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
           Built strictly for students and student-entrepreneurs. Unmask how campus pressure changes you, turn your 4 yearly goal pillars into a deep-researched 10X daily plan, and auto-schedule lectures, course-rep deadlines, and PDF reading tests around your real day.
         </p>
 
-        {/* Visceral Campus / Hustle Tension Ticker */}
         <div
           className="inset-panel font-mono"
           style={{
@@ -76,7 +84,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
           {TENSION_TICKER[tickerIdx]}
         </div>
 
-        {/* Optional Hybrid AI Memory Supercharge */}
+        {/* Hybrid Deep AI Memory + Custom Scenarios Card */}
         <div
           className="inset-panel"
           style={{
@@ -84,35 +92,47 @@ export const LandingView: React.FC<LandingViewProps> = ({
             borderColor: aiMemory ? 'var(--accent-lime)' : 'var(--border-forest)',
             background: aiMemory ? 'rgba(93, 214, 44, 0.08)' : 'rgba(51, 116, 24, 0.14)',
             display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '0.75rem',
+            flexDirection: 'column',
+            gap: '0.7rem',
           }}
         >
-          <div style={{ flex: '1 1 220px' }}>
+          <div>
             <span className="font-mono" style={{ fontSize: '0.7rem', color: 'var(--accent-lime)', display: 'block', marginBottom: '0.2rem' }}>
               {aiMemory ? (
                 <>
                   <CheckCircle2 size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                  AI MEMORY CONNECTED ({aiMemory.sourceAi.toUpperCase()})
+                  DEEP MEMORY ACTIVE {aiMemory.academicLevel ? `• ${aiMemory.academicLevel.toUpperCase()}` : ''} • {customCount}/8 CUSTOM SCENARIOS
                 </>
               ) : (
                 <>
                   <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                  OPTIONAL — 30-SEC SUPERCHARGE
+                  OPTIONAL — PERSONALIZE ALL 8 SCENARIOS WITH YOUR AI
                 </>
               )}
             </span>
             <p style={{ fontSize: '0.84rem', color: 'var(--text-primary)' }}>
               {aiMemory
                 ? aiMemory.summary
-                : 'Import what ChatGPT, Gemini, or Claude already knows about your courses & hustles for hyper-relatable scenarios and 10X plans.'}
+                : 'Pull deep context from ChatGPT, Gemini, or Claude, edit anything yourself, and rewrite all 8 scenarios around your actual courses, projects, and hustles.'}
             </p>
           </div>
-          <button type="button" className="btn-secondary" onClick={onOpenAiMemory}>
-            <Sparkles size={14} /> {aiMemory ? 'Edit AI Memory' : 'Connect My AI'}
-          </button>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+            {aiMemory ? (
+              <>
+                <button type="button" className="btn-secondary" onClick={() => onOpenAiMemory('edit')}>
+                  <Edit3 size={14} /> Edit My Memory
+                </button>
+                <button type="button" className="btn-primary" onClick={() => onOpenAiMemory('scenarios')}>
+                  <Wand2 size={14} /> {customCount > 0 ? `Review / Edit ${customCount} Scenarios` : 'Rewrite 8 Scenarios Now'}
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn-secondary" onClick={() => onOpenAiMemory('import')}>
+                <Sparkles size={14} /> Connect My AI & Personalize Scenarios
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Step 1: Student Track Calibration */}
@@ -177,7 +197,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
           <button type="button" className="btn-primary" onClick={onStartQuiz} style={{ flex: '1 1 240px' }}>
-            Start 8-Situation Diagnostic <ArrowRight size={17} />
+            {customCount > 0 ? 'Start My Personalized 8-Situation Diagnostic' : 'Start 8-Situation Diagnostic'}{' '}
+            <ArrowRight size={17} />
           </button>
           <button type="button" className="btn-ghost" onClick={onOpenAuth}>
             Already have a Core account? Log in

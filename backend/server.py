@@ -29,8 +29,8 @@ ENABLE_SEARCH_GROUNDING = os.getenv("ENABLE_SEARCH_GROUNDING", "false").lower() 
 
 app = FastAPI(
     title="Core Student Execution OS API",
-    version="1.2.0",
-    description="Hybrid AI backend for Core: Deep Memory Scenario Personalization, Voice parsing, Free-tier YouTube 10X research, Course-Rep & PDF ingestion, Active Recall testing, and Dynamic Rescheduling.",
+    version="2.0.0",
+    description="Lightweight Hybrid AI backend for Core v2: Editable voice transcription, unified goal dump organizer, timetable photo/PDF scanner, timezone-aware course-rep parser, 3-tier yearly goal roadmaps, PDF active recall quizzes, and dynamic rescheduling.",
 )
 
 app.add_middleware(
@@ -95,7 +95,7 @@ async def call_gemini_json(
     if resp.status_code == 429:
         raise HTTPException(
             status_code=429,
-            detail="Free-tier rate limit reached right now. Wait 60 seconds and retry, or use 'My Own AI' for unlimited free generation.",
+            detail="Free-tier rate limit reached right now. Wait 60 seconds and retry, or tap 'Use My Own AI' for unlimited free generation.",
         )
 
     if resp.status_code != 200:
@@ -267,11 +267,8 @@ class PersonalizeScenariosRequest(BaseModel):
     university_and_dept: str = ""
 
 
-class CommunicatorRequest(BaseModel):
-    target_type: str = Field(..., description="lecturer | debtor | peer | client")
-    situation: str = Field(..., min_length=3, max_length=400)
-    core_colors: str
-    armor_type: str
+class OrganizeGoalsDumpRequest(BaseModel):
+    raw_text: str = Field(..., min_length=4, max_length=4000)
     is_student_entrepreneur: bool = False
     ai_memory_context: str = ""
 
@@ -303,8 +300,17 @@ class CourseRepIngestRequest(BaseModel):
     text: str = ""
     image_base64: Optional[str] = None
     image_mime_type: str = "image/jpeg"
-    current_date_iso: Optional[str] = None
+    local_date_str: Optional[str] = None
+    local_day_name: Optional[str] = None
+    timezone_name: Optional[str] = "Africa/Lagos"
     timetable: List[Dict[str, Any]] = []
+
+
+class TimetableScanRequest(BaseModel):
+    level_and_courses_filter: str = ""
+    text_fallback: str = ""
+    image_base64: Optional[str] = None
+    image_mime_type: str = "image/jpeg"
 
 
 class StudyQuizRequest(BaseModel):
@@ -326,6 +332,7 @@ async def health_check():
     return {
         "status": "ok",
         "service": "core-student-os-api",
+        "version": "2.0.0",
         "gemini_configured": bool(GEMINI_API_KEY),
         "youtube_configured": bool(YOUTUBE_API_KEY),
         "supabase_configured": bool(SUPABASE_URL and SUPABASE_SERVICE_KEY),
@@ -340,16 +347,17 @@ async def personalize_scenarios(req: PersonalizeScenariosRequest):
         "You are Core's Behavioral Diagnostic Writer. Rewrite ALL 8 student DISC diagnostic scenarios so they feel uncannily "
         "specific to this exact student's real academic level, department/courses, projects, side hustles/agency/clients, "
         "and recurring struggles from ai_memory_context.\n"
-        "CRITICAL: You MUST preserve the exact psychological test structure AND the exact behavioral order of the 4 options (index 0, 1, 2, 3) for every scenario so our DISC scoring vectors stay mathematically accurate:\n"
+        "CRITICAL RULES:\n"
+        "1. SCENARIO 5 (id 5) MUST STRICTLY BE ABOUT A PERSONAL, LODGE/HOSTEL, ROOMMATE, CLOSE FRIEND, OR FAMILY BOUNDARY — NEVER a client or business transaction, because entrepreneurs compartmentalize business.\n"
+        "2. Preserve the EXACT behavioral order of the 4 options (index 0, 1, 2, 3) for every scenario so our DISC scoring vectors stay mathematically accurate:\n"
         "- id 1 (Money/Balance Flex): Opt0=Forced hard ultimatum/craze (Core G/Armor R), Opt1=Sweet-talk & finesse for half now (Core B/Armor Y), Opt2=Swallow it/no wahala to avoid drama (Core G/Armor G), Opt3=Cold screenshots & receipts without shouting (Core B/Armor B).\n"
         "- id 2 (High-Stakes Blame-Shift in Defense/Partner Call): Opt0=Expose lie on the spot (R/R), Opt1=Charm authority first & handle teammate outside (R/Y), Opt2=Stay quiet so group doesn't fail (G/G), Opt3=Open laptop & show timestamped proof/commits (B/B).\n"
         "- id 3 (3:50 PM Deadline/Clearance Bottleneck): Opt0=Step to front & push by command (R/R), Opt1=Warm smile & hail gatekeeper to finesse front (G/Y), Opt2=Ensure every document/requirement is 100% watertight (B/B), Opt3=Hate chaos inside but force hard face to beat deadline (B/R).\n"
         "- id 4 (11:30 PM Power/Laptop/Deadline Crash): Opt0=Take full command & set hard timers (R/R), Opt1=Earphones on, move to quiet corner & fix solo (B/B), Opt2=Calm everyone down while absorbing tension (G/G), Opt3=Crack joke to kill tension & invent clever shortcut (Y/Y).\n"
-        "- id 5 (10:00 PM Body Check After Winning a Hard Boundary): Opt0=Normal day, moved on in 5 mins (R), Opt1=Won outside but heavy & drained inside (G), Opt2=Still replaying & designing a system/rule (B), Opt3=Calling a friend to gist & laugh it off (Y).\n"
+        "- id 5 (10:00 PM Body Check After Winning a PERSONAL/LODGE/FRIEND/FAMILY Boundary — NO CLIENTS): Opt0=Normal day, moved on in 5 mins (R), Opt1=Won outside but heavy & drained inside (G), Opt2=Still replaying & designing a personal rule (B), Opt3=Calling a friend to gist & laugh it off (Y).\n"
         "- id 6 (What Drains Battery Fastest): Opt0=Fake social packaging & small talk for hours (B/G), Opt1=Constantly acting as the wicked enforcer (G/B), Opt2=Locked alone in silent room on dry repetitive work (Y/R), Opt3=Slow emotional group meetings where nobody decides (R/Y).\n"
         "- id 7 (Who Irritates You Fastest): Opt0=Small-power bully/oppressor (G/B), Opt1=All-mouth zero-execution 'audio' guru (B/R), Opt2=Non-stop excuse maker (R/Y), Opt3=Cold rigid killjoy hoarding info (Y/G).\n"
         "- id 8 (Pressure-Free Dream/Soft-Life Reset): Opt0=Drop the hard-guy face forever & live calm (G), Opt1=Mute crowd & build deep systems in peace (B), Opt2=Go full boss mode on massive ambitions (R), Opt3=Enjoy life, travel & connect openly without paranoia (Y).\n"
-        "Use their EXACT academic level, real courses, real projects, real clients/skills, and Nigerian campus/hustle flavor naturally. Do NOT use generic placeholders.\n"
         "Return strict JSON:\n"
         '{"custom_scenarios": [{"id": 1, "title": "Scenario 01 — ...", "scenario": "Vivid 3-4 sentence situation...", "prompt": "Direct question", "options": [{"headline": "...", "desc": "..."}, {"headline": "...", "desc": "..."}, {"headline": "...", "desc": "..."}, {"headline": "...", "desc": "..."}]}]}'
     )
@@ -370,35 +378,16 @@ async def score_write_in(req: WriteInScoreRequest):
         "Y (Yellow: charm, humor, finesse, social persuasion), "
         "G (Green: peace, calm, empathy, avoiding drama, harmony), "
         "B (Blue: receipts, proof, logic, rules, solitary precision).\n"
-        "If ai_memory_context is provided, use it to understand their personal background and nuance.\n"
         "For scenario_index 0..3 (external pressure), score mainly 'armor' (0-4 per color) and secondary 'core' (0-3). "
         "For scenario_index 4..7 (internal body check, battery drain, irritation, pressure-free reset), score mainly 'core' (0-4) and light 'armor' (0-1).\n"
         "Return strict JSON: "
         '{"core": {"R": 0, "Y": 0, "G": 0, "B": 0}, "armor": {"R": 0, "Y": 0, "G": 0, "B": 0}, "friction": 1, "insight": "1-sentence read of their move"}'
     )
-    user_payload = json.dumps(req.model_dump())
-    return await call_gemini_json(sys_prompt, [{"text": user_payload}], temperature=0.1)
+    return await call_gemini_json(sys_prompt, [{"text": json.dumps(req.model_dump())}], temperature=0.1)
 
 
-@app.post("/api/communicator/reply")
-async def communicator_reply(req: CommunicatorRequest):
-    sys_prompt = (
-        "You are Core's Live Communicator for Nigerian university students and student-entrepreneurs. "
-        "Given the user's true Core colors, survival Armor, optional imported ai_memory_context, target person (lecturer, debtor, peer, client), and situation, "
-        "give them a tactical psychological move that protects their peace and dignity without sounding weak or triggering unnecessary war.\n"
-        "Return strict JSON: "
-        '{"tactical_read": "2-sentence explanation calibrated to their Core/Armor", '
-        '"exact_script": "Word-for-word WhatsApp or spoken script ready to send immediately", '
-        '"do_not_do": "1 trap their Armor would normally make them fall into"}'
-    )
-    return await call_gemini_json(sys_prompt, [{"text": json.dumps(req.model_dump())}], temperature=0.35)
-
-
-@app.post("/api/voice/parse-goals")
-async def parse_voice_goals(
-    audio: UploadFile = File(...),
-    is_student_entrepreneur: bool = Form(False),
-):
+@app.post("/api/voice/transcribe")
+async def transcribe_voice_only(audio: UploadFile = File(...)):
     raw_bytes = await audio.read()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Empty audio recording received.")
@@ -409,78 +398,94 @@ async def parse_voice_goals(
     b64_audio = base64.b64encode(raw_bytes).decode("utf-8")
 
     sys_prompt = (
-        "You are Core's student voice-note goal parser. Listen carefully to the student's voice note "
-        "(handle Nigerian accents, Pidgin, course codes like MEE 412, Naira/Dollar amounts, and academic terms accurately).\n"
-        "Extract EVERY distinct yearly goal they mention and categorize each into one of the 4 pillars: "
-        "'personal', 'financial', 'mental', 'social'. "
-        "Also detect if they already described a specific strategy they want to use ('user_known') or need Core to research the proven path ('research').\n"
-        "Return strict JSON: "
-        '{"transcript": "clean verbatim transcript", '
-        '"goals": [{"pillar": "personal|financial|mental|social", "title": "concise goal", "target_metric": "number/deadline if stated", "input_mode": "research|user_known", "user_strategy_text": "if they stated how they plan to do it"}]}'
+        "Transcribe this Nigerian/global student's voice note cleanly and accurately. "
+        "Preserve course codes (e.g. MEE 412), Naira/Dollar numbers, business names, and Pidgin/English clarity. "
+        'Return strict JSON: {"transcript": "clean verbatim transcript"}'
     )
-
     parts = [
         {"inline_data": {"mime_type": mime, "data": b64_audio}},
-        {"text": f"Student entrepreneur mode: {is_student_entrepreneur}. Extract all yearly goals into the 4 pillars."},
+        {"text": "Transcribe cleanly so the student can review and edit before organizing their goals."},
     ]
-    return await call_gemini_json(sys_prompt, parts, temperature=0.15)
+    return await call_gemini_json(sys_prompt, parts, temperature=0.1)
+
+
+@app.post("/api/goals/organize-dump")
+async def organize_goals_dump(req: OrganizeGoalsDumpRequest):
+    sys_prompt = (
+        "You organize a student's raw New Year goal dump into clean, distinct yearly goals sorted across the 4 pillars: "
+        "'personal' (academics/CGPA, skills, health, habits), 'financial' (income, clients, agency, savings), "
+        "'mental' (focus, discipline, calm, overcoming procrastination), and 'social' (network, leadership, relationships).\n"
+        "Also detect if the student already described their own method ('user_known') or needs research ('research'), "
+        "and recommend is_10x_focus=true for only the 1 or 2 most ambitious high-leverage goals (false for the rest — the student can toggle any goal individually).\n"
+        "Return strict JSON:\n"
+        '{"goals": [{"pillar": "personal|financial|mental|social", "title": "clear concise yearly goal", "target_metric": "number/deadline if stated", "is_10x_focus": true, "input_mode": "research|user_known", "user_strategy_text": "only if they stated how they plan to do it"}]}'
+    )
+    return await call_gemini_json(sys_prompt, [{"text": json.dumps(req.model_dump())}], temperature=0.15)
 
 
 @app.post("/api/goals/research-10x")
 async def research_goal_10x(req: GoalResearchRequest):
     mem_hash = hashlib.sha256(req.ai_memory_context.encode("utf-8")).hexdigest()[:8] if req.ai_memory_context else "nomem"
-    cache_raw = f"{req.pillar}|{req.goal_title.strip().lower()}|{req.core_colors}|{req.armor_type}|{req.is_10x_focus}|{mem_hash}"
+    cache_raw = f"v2|{req.pillar}|{req.goal_title.strip().lower()}|{req.core_colors}|{req.armor_type}|{req.is_10x_focus}|{mem_hash}"
     cache_key = hashlib.sha256(cache_raw.encode("utf-8")).hexdigest()[:24]
 
     cached = await get_cached_research(cache_key)
     if cached:
         return cached
 
-    yt_videos = await search_youtube_practitioners(req.goal_title, max_results=4)
+    yt_videos = await search_youtube_practitioners(req.goal_title, max_results=3)
     yt_context = [
         {
             "title": v["title"],
             "channel": v["channel"],
             "url": v["url"],
-            "excerpt": v["transcript_excerpt"][:900] or v["description"][:400],
+            "excerpt": v["transcript_excerpt"][:700] or v["description"][:350],
         }
         for v in yt_videos
     ]
 
     intensity_rule = (
-        "THIS IS AN ACTIVE 10X FOCUS PILLAR: Apply Grant Cardone's 10X Rule aggressively. "
-        "Scale daily concrete action volume so achievement is mathematically buffered against campus chaos, power cuts, and rejection."
+        "THIS GOAL HAS 10X FOCUS ON: Apply Grant Cardone's 10X Rule aggressively—multiply daily/weekly concrete output so achievement is mathematically buffered against campus chaos."
         if req.is_10x_focus
-        else "THIS IS A MAINTENANCE PILLAR: Keep daily execution lean (15-25 mins/day) so it compounds steadily without wrecking their CGPA or active 10X focus pillar."
+        else "THIS GOAL IS IN STEADY MODE: Keep daily/weekly drivers lean (15-25 mins) so it compounds across the full year without wrecking their CGPA or 10X goals."
     )
 
     sys_prompt = (
-        "You are Core's Deep Research & 10X Student Execution Architect. "
-        "Use the provided YouTube practitioner transcripts and proven practitioner frameworks to extract ONLY objective, real-world execution methods. "
-        "STRICTLY BAN generic blog advice ('work in 90-minute blocks', 'stay consistent', 'make a vision board').\n"
+        "You are Core's Year-Long Student Execution Architect. Build a TRUE 12-MONTH 3-TIER ROADMAP (NOT a dead-end 7-day list) "
+        "grounded in the provided YouTube practitioner sources and proven methods. Ban generic fluff.\n"
         f"{intensity_rule}\n"
-        "Calibrate every daily step to the student's true Core colors, survival Armor, and optional ai_memory_context (personal level, courses, projects, hustles, struggles).\n"
-        "Return ONLY valid JSON matching this exact structure:\n"
+        "Calibrate challenges and friction shields to the student's true Core colors, survival Armor, and ai_memory_context.\n"
+        "Return strict JSON matching this exact schema:\n"
         "{\n"
-        '  "textbook_trap": "What 95% of students waste time doing for this goal",\n'
-        '  "objective_reality": "What documented practitioners and top performers actually do",\n'
-        '  "ten_x_target": "The 10X scaled target and weekly output math",\n'
-        '  "color_challenge": "Exact way their Core/Armor will try to sabotage this goal",\n'
-        '  "color_shield": "Exact concrete system/guardrail that beats that sabotage",\n'
-        '  "daily_instructions": [\n'
-        '    {"day": 1, "phase": "Gate 1: Proof", "duration_mins": 45, "action": "Concrete step", "two_min_fallback": "Tiny 2-min version", "script_or_checklist": "Copyable script or exact problem checklist"}\n'
-        "  ]\n"
+        '  "textbook_trap": "What 95% of students waste time doing",\n'
+        '  "objective_reality": "What top practitioners actually do",\n'
+        '  "ten_x_target": "Concrete 12-month target and weekly volume math",\n'
+        '  "color_challenge": "How their Core/Armor will try to sabotage this goal",\n'
+        '  "color_shield": "Exact concrete system that prevents sabotage",\n'
+        '  "quarterly_milestones": [\n'
+        '    {"id": "q1", "quarter": "Q1 (Months 1-3)", "title": "Foundation milestone", "target_outcome": "Measurable proof", "done": false},\n'
+        '    {"id": "q2", "quarter": "Q2 (Months 4-6)", "title": "Traction milestone", "target_outcome": "Measurable proof", "done": false},\n'
+        '    {"id": "q3", "quarter": "Q3 (Months 7-9)", "title": "Scale milestone", "target_outcome": "Measurable proof", "done": false},\n'
+        '    {"id": "q4", "quarter": "Q4 (Months 10-12)", "title": "Lock-in milestone", "target_outcome": "Measurable proof", "done": false}\n'
+        "  ],\n"
+        '  "repeating_drivers": [\n'
+        '    {"id": "drv_1", "action": "Concrete recurring task that auto-populates Today", "days": [1,2,3,4,5], "duration_mins": 40, "two_min_fallback": "Tiny 2-min starter", "script_or_checklist": "Working script/checklist"}\n'
+        "  ],\n"
+        '  "current_month_sprint": {\n'
+        '    "month_label": "Month 1 Sprint",\n'
+        '    "focus_theme": "Primary 30-day objective",\n'
+        '    "checkpoints": [\n'
+        '      {"id": "w1", "week": 1, "deliverable": "Concrete Week 1 output", "done": false},\n'
+        '      {"id": "w2", "week": 2, "deliverable": "Concrete Week 2 output", "done": false},\n'
+        '      {"id": "w3", "week": 3, "deliverable": "Concrete Week 3 output", "done": false},\n'
+        '      {"id": "w4", "week": 4, "deliverable": "Concrete Week 4 output", "done": false}\n'
+        "    ]\n"
+        "  }\n"
         "}\n"
-        "Include exactly 7 concrete daily_instructions (Day 1 to Day 7)."
+        "Note: days uses 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat. Provide 2-3 repeating_drivers."
     )
 
-    prompt_text = json.dumps(
-        {
-            "request": req.model_dump(),
-            "youtube_practitioner_sources": yt_context,
-        }
-    )
-
+    prompt_text = json.dumps({"request": req.model_dump(), "youtube_practitioner_sources": yt_context})
     plan = await call_gemini_json(
         sys_prompt,
         [{"text": prompt_text}],
@@ -489,10 +494,7 @@ async def research_goal_10x(req: GoalResearchRequest):
         timeout_sec=55.0,
     )
 
-    clean_sources = [
-        {"title": v["title"], "channel": v["channel"], "url": v["url"]}
-        for v in yt_videos
-    ]
+    clean_sources = [{"title": v["title"], "channel": v["channel"], "url": v["url"]} for v in yt_videos]
     await save_cached_research(cache_key, req.goal_title, clean_sources, plan)
     return {"plan": plan, "youtube_sources": clean_sources, "cached": False}
 
@@ -500,25 +502,81 @@ async def research_goal_10x(req: GoalResearchRequest):
 @app.post("/api/goals/amplify-10x")
 async def amplify_user_known_goal(req: GoalAmplifyRequest):
     sys_prompt = (
-        "You are Core's 10X Strategy Amplifier and DISC Execution Coach. "
-        "The student ALREADY knows what method they want to execute. DO NOT throw away or lecture over their chosen strategy. "
-        "Use ai_memory_context if provided to ground examples in their real life.\n"
-        "1) Respect their exact strategy and apply the 10X Rule to multiply its daily volume, leverage, or speed.\n"
-        "2) Predict the exact moments their Core colors and Armor will cause them to stall, over-prepare, burn out, or abandon the plan.\n"
-        "3) Output 7 concrete day-to-day execution steps built directly on top of their stated method, each with a friction shield and 2-minute fallback.\n"
-        "Return strict JSON:\n"
+        "You are Core's Year-Long Strategy Amplifier. The student ALREADY knows their method—respect it, "
+        "scale it with the 10X Rule (if is_10x_focus=true) or steady compounding (if false), map their Core/Armor failure points, "
+        "and output a TRUE 12-MONTH 3-TIER ROADMAP (4 quarterly_milestones, 2-3 repeating_drivers using days 0..6, and current_month_sprint with 4 weekly checkpoints).\n"
+        "Return strict JSON matching:\n"
         "{\n"
-        '  "respected_strategy_summary": "1-sentence confirmation of their exact plan",\n'
-        '  "ten_x_multiplier": "How we 10X their exact method without changing what works",\n'
-        '  "color_challenge": "Specific failure point predicted by their Core/Armor",\n'
-        '  "color_shield": "How Core forces completion past that challenge",\n'
-        '  "daily_instructions": [\n'
-        '    {"day": 1, "phase": "10X Sprint", "duration_mins": 45, "action": "Concrete step", "two_min_fallback": "Tiny 2-min version", "script_or_checklist": "Working script/checklist"}\n'
-        "  ]\n"
+        '  "respected_strategy_summary": "1-sentence confirmation of their method",\n'
+        '  "ten_x_multiplier": "How we scale their exact method across the year",\n'
+        '  "color_challenge": "Specific Core/Armor sabotage trigger",\n'
+        '  "color_shield": "Concrete friction shield",\n'
+        '  "quarterly_milestones": [{"id": "q1", "quarter": "Q1 (Months 1-3)", "title": "...", "target_outcome": "...", "done": false}],\n'
+        '  "repeating_drivers": [{"id": "drv_1", "action": "...", "days": [1,2,3,4,5], "duration_mins": 40, "two_min_fallback": "...", "script_or_checklist": "..."}],\n'
+        '  "current_month_sprint": {"month_label": "Month 1 Sprint", "focus_theme": "...", "checkpoints": [{"id": "w1", "week": 1, "deliverable": "...", "done": false}]}\n'
         "}"
     )
     plan = await call_gemini_json(sys_prompt, [{"text": json.dumps(req.model_dump())}], temperature=0.25)
     return {"plan": plan, "youtube_sources": []}
+
+
+@app.post("/api/ingest/timetable")
+async def ingest_timetable_scan(
+    level_and_courses_filter: str = Form(""),
+    text_fallback: str = Form(""),
+    file: Optional[UploadFile] = File(None),
+):
+    parts: List[Dict[str, Any]] = []
+    extracted_pdf_text = ""
+
+    if file is not None:
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Uploaded timetable file is empty.")
+        if len(raw) > 20 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Timetable file exceeds 20MB limit.")
+        ctype = (file.content_type or "").lower()
+        fname = (file.filename or "").lower()
+        if "pdf" in ctype or fname.endswith(".pdf"):
+            try:
+                doc = fitz.open(stream=raw, filetype="pdf")
+                pages = [doc[i].get_text("text").strip() for i in range(min(len(doc), 10))]
+                doc.close()
+                extracted_pdf_text = "\n\n".join(p for p in pages if p)[:14000]
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Could not read timetable PDF: {exc}")
+            if not extracted_pdf_text:
+                # Send raw PDF inline to Gemini vision if it's a scanned PDF
+                parts.append({"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(raw).decode("utf-8")}})
+        else:
+            mime = ctype if ctype.startswith("image/") else "image/jpeg"
+            parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(raw).decode("utf-8")}})
+
+    if not parts and not extracted_pdf_text and not text_fallback.strip():
+        raise HTTPException(status_code=400, detail="Provide a timetable photo, PDF, or pasted text.")
+
+    sys_prompt = (
+        "You extract a student's weekly university lecture timetable from a department timetable photo, PDF, or text.\n"
+        "IMPORTANT: Nigerian university timetables often list 100L–500L and multiple departments together. "
+        "STRICTLY filter and return ONLY classes matching the student's 'level_and_courses_filter' if provided!\n"
+        "Use 24-hour HH:MM format (e.g. 08:00, 14:00) and day_of_week integers: 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat.\n"
+        "Return strict JSON:\n"
+        '{"notes": "short note on what was extracted/filtered", "slots": [{"day_of_week": 1, "start_time": "08:00", "end_time": "10:00", "course_code": "MEE 411", "title": "Course Name / Venue", "difficulty": 3}]}'
+    )
+
+    parts.append(
+        {
+            "text": json.dumps(
+                {
+                    "level_and_courses_filter": level_and_courses_filter,
+                    "pdf_text": extracted_pdf_text,
+                    "pasted_text": text_fallback,
+                }
+            )
+        }
+    )
+
+    return await call_gemini_json(sys_prompt, parts, temperature=0.1, timeout_sec=55.0)
 
 
 @app.post("/api/ingest/course-rep")
@@ -526,18 +584,22 @@ async def ingest_course_rep_message(req: CourseRepIngestRequest):
     if not req.text.strip() and not req.image_base64:
         raise HTTPException(status_code=400, detail="Provide either course-rep text or a screenshot image.")
 
-    now_iso = req.current_date_iso or datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+    local_ref = req.local_date_str or datetime.now().strftime("%Y-%m-%d %H:%M")
+    local_day = req.local_day_name or datetime.now().strftime("%A")
+    tz = req.timezone_name or "Africa/Lagos"
+
     sys_prompt = (
-        "You parse Nigerian university course-rep WhatsApp broadcasts, class group messages, and timetable screenshots. "
-        "Extract every assignment, test, exam, or shifted lecture mentioned.\n"
-        f"Current date/time reference: {now_iso}.\n"
-        "Also generate 2 to 4 backward-scheduled prep blocks leading up to the deadline so the student finishes cleanly BEFORE the rush (avoiding locked timetable slots if provided).\n"
+        "You parse Nigerian university course-rep WhatsApp broadcasts, class group messages, and screenshots. "
+        "Extract the assignment, test, exam, or shifted lecture mentioned.\n"
+        f"USER LOCAL TIME REFERENCE (STRICTLY USE THIS TIMEZONE, NEVER UTC): {local_day}, {local_ref} ({tz}).\n"
+        "Resolve relative words like 'tomorrow', 'Friday', 'next Tuesday' strictly relative to that local date and day of week.\n"
+        "Generate 2 to 3 backward-scheduled prep blocks leading up to the deadline.\n"
         "Return strict JSON:\n"
         "{\n"
         '  "course_code": "e.g. MEE 414",\n'
         '  "item_type": "assignment|test|exam|lecture_note",\n'
         '  "title": "Clear short title",\n'
-        '  "due_at_iso": "YYYY-MM-DDTHH:MM:SS (best resolved future timestamp)",\n'
+        '  "due_at_iso": "YYYY-MM-DDTHH:MM:00 (user local time)",\n'
         '  "deliverable_summary": "Exact requirements, venue, or submission format",\n'
         '  "prep_blocks": [\n'
         '    {"title": "Prep block title", "days_before_due": 2, "suggested_start": "18:00", "duration_mins": 45, "focus": "What to finish in this block"}\n'
@@ -548,16 +610,7 @@ async def ingest_course_rep_message(req: CourseRepIngestRequest):
     parts: List[Dict[str, Any]] = []
     if req.image_base64:
         parts.append({"inline_data": {"mime_type": req.image_mime_type, "data": req.image_base64}})
-    parts.append(
-        {
-            "text": json.dumps(
-                {
-                    "message_text": req.text,
-                    "locked_timetable": req.timetable[:30],
-                }
-            )
-        }
-    )
+    parts.append({"text": json.dumps({"message_text": req.text, "locked_timetable": req.timetable[:30]})})
 
     return await call_gemini_json(sys_prompt, parts, temperature=0.1)
 
@@ -629,8 +682,7 @@ async def generate_active_recall_quiz(req: StudyQuizRequest):
     sys_prompt = (
         "You are a ruthless, high-standards university examiner creating a Closed-Book Active Recall test "
         "strictly from the provided lecture handout chunk. Do NOT invent material outside the text.\n"
-        "Create 3 conceptual MCQs (testing understanding/application, not trivial word matching) "
-        "and 2 short-answer recall questions.\n"
+        "Create 3 conceptual MCQs and 2 short-answer recall questions.\n"
         "Return strict JSON:\n"
         "{\n"
         '  "questions": [\n'
@@ -646,7 +698,7 @@ async def generate_active_recall_quiz(req: StudyQuizRequest):
 async def grade_active_recall_answers(req: StudyGradeRequest):
     sys_prompt = (
         "You grade a student's Closed-Book Active Recall test strictly against the lecture chunk. "
-        "Be honest, pinpoint exact weak concepts they missed, and recommend whether they need a 15-minute spaced-repetition review block tomorrow.\n"
+        "Pinpoint exact weak concepts missed and recommend a spaced-repetition review interval.\n"
         "Return strict JSON:\n"
         "{\n"
         '  "score_pct": 80,\n'
@@ -686,17 +738,16 @@ async def dynamic_reschedule_day(
 
     sys_prompt = (
         "You are Core's Dynamic 'Something Came Up' Student Rescheduler.\n"
-        "A student's day just got disrupted (lecture shifted, NEPA took light, urgent client fix, fatigue, etc.).\n"
         "Rules:\n"
         "1. Keep LOCKED blocks untouched unless the student explicitly says that lecture/event moved.\n"
-        "2. Work strictly within the remaining hours between current_time_hhmm and sleep_time_hhmm.\n"
-        "3. Protect in strict priority order: (a) deadlines within 48 hours, (b) active 10X focus pillar task, (c) priority lecture reading chunk.\n"
-        "4. Compress remaining flexible tasks into sharp 20-35 minute sprints OR cleanly roll low-priority maintenance tasks to tomorrow so the student finishes today feeling victorious instead of defeated.\n"
-        "5. Calibrate tone to their Core/Armor profile and optional ai_memory_context.\n"
+        "2. Work strictly between current_time_hhmm and sleep_time_hhmm (note: if sleep_time_hhmm is 00:00–05:00, that means after midnight tonight!).\n"
+        "3. NEVER assign two tasks the same start time or overlapping intervals.\n"
+        "4. Protect in strict priority order: (a) deadlines within 48 hours, (b) active 10X focus tasks, (c) priority lecture reading.\n"
+        "5. Compress remaining tasks into focused 20-35 minute sprints OR roll low-priority tasks cleanly into rolled_to_tomorrow.\n"
         "Return strict JSON:\n"
         "{\n"
         '  "understood_disruption": "1-sentence summary of what happened",\n'
-        '  "recovery_strategy": "Calm, practical explanation of what was protected vs rolled to tomorrow",\n'
+        '  "recovery_strategy": "Calm explanation of what was protected vs rolled to tomorrow",\n'
         '  "updated_blocks": [\n'
         '    {"id": "blk_1", "start": "16:30", "end": "17:15", "title": "Task title", "category": "10x_focus|deadline|reading|locked_lecture|maintenance", "locked": false, "done": false, "alarm_recommended": true}\n'
         "  ],\n"

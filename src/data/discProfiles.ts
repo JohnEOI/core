@@ -1,4 +1,4 @@
-import { DiscColor } from '../types/core';
+import { DiagnosticResult, DiscColor, DiscVector } from '../types/core';
 
 export interface CoreArchetypeProfile {
   key: string;
@@ -21,11 +21,34 @@ export interface ArmorProfile {
   triggerWarning: string;
 }
 
-export const DISC_COLOR_META: Record<DiscColor, { name: string; hex: string; label: string }> = {
-  R: { name: 'Red', hex: '#B5483B', label: 'Red (Direct Force, Command & Speed)' },
-  Y: { name: 'Yellow', hex: '#D9A21B', label: 'Yellow (Influence, Charm & Momentum)' },
-  G: { name: 'Green', hex: '#4C8A5B', label: 'Green (Peace, Loyalty & Steady Rhythm)' },
-  B: { name: 'Blue', hex: '#2C3E8F', label: 'Blue (Logic, Proof & Deep Precision)' },
+export const DISC_COLOR_META: Record<
+  DiscColor,
+  { name: string; hex: string; label: string; shortDesc: string }
+> = {
+  R: {
+    name: 'Red',
+    hex: '#B5483B',
+    label: 'Red (Direct Force, Command & Speed)',
+    shortDesc: 'Blunt, decisive, driven by speed, control, and measurable results.',
+  },
+  Y: {
+    name: 'Yellow',
+    hex: '#D9A21B',
+    label: 'Yellow (Influence, Charm & Momentum)',
+    shortDesc: 'Expressive, persuasive, energized by people, fresh angles, and momentum.',
+  },
+  G: {
+    name: 'Green',
+    hex: '#4C8A5B',
+    label: 'Green (Peace, Loyalty & Steady Rhythm)',
+    shortDesc: 'Calm, loyal, drama-averse, thrives in safe harmony and steady routines.',
+  },
+  B: {
+    name: 'Blue',
+    hex: '#2C3E8F',
+    label: 'Blue (Logic, Proof & Deep Precision)',
+    shortDesc: 'Analytical, private, methodical, driven by proof, systems, and mastery.',
+  },
 };
 
 export const ARMOR_PROFILES: Record<DiscColor | 'ADAPTIVE', ArmorProfile> = {
@@ -34,7 +57,7 @@ export const ARMOR_PROFILES: Record<DiscColor | 'ADAPTIVE', ArmorProfile> = {
     name: "Red Armor — The 'No-Nonsense' Enforcer Shield",
     shortLabel: 'Red Enforcer Shield',
     description:
-      'When campus chaos, shady debtors, or disrespectful clients test you, you snap on a hard, uncompromising front. You speak firmly, drop strict ultimatums, and show people early that you cannot be taken for a fool.',
+      'When campus chaos, shady debtors, or disrespectful people test you, you snap on a hard, uncompromising front. You speak firmly, drop strict ultimatums, and show people early that you cannot be taken for a fool.',
     triggerWarning: 'Watch out for picking unnecessary wars with lecturers or gatekeepers who hold your grade or clearance.',
   },
   Y: {
@@ -72,7 +95,6 @@ export const ARMOR_PROFILES: Record<DiscColor | 'ADAPTIVE', ArmorProfile> = {
 };
 
 export const CORE_ARCHETYPES: Record<string, CoreArchetypeProfile> = {
-  // 4 SINGLE DOMINANT CORES
   R: {
     key: 'R',
     name: 'Red (The Pure Driver)',
@@ -107,7 +129,7 @@ export const CORE_ARCHETYPES: Record<string, CoreArchetypeProfile> = {
       'Convert dry lecture notes into teach-back voice notes so your verbal brain stays awake.',
     ],
     tenXChallenge: 'Abandoning goals at 65% when novelty wears off.',
-    tenXShield: 'Daily public or partner proof check-ins + strict 1–2 focus pillar cap.',
+    tenXShield: 'Daily public or partner proof check-ins + strict per-goal 10X prioritization.',
   },
   G: {
     key: 'G',
@@ -125,7 +147,7 @@ export const CORE_ARCHETYPES: Record<string, CoreArchetypeProfile> = {
       'Let written policies and calendar blocks say "No" so you never feel guilty enforcing boundaries.',
     ],
     tenXChallenge: 'Avoiding uncomfortable outreach, confrontation, or high-stakes deadlines until late.',
-    tenXShield: 'Pre-written calm scripts + small daily non-negotiable blocks that compound quietly.',
+    tenXShield: 'Pre-written calm systems + small daily non-negotiable blocks that compound quietly.',
   },
   B: {
     key: 'B',
@@ -145,8 +167,6 @@ export const CORE_ARCHETYPES: Record<string, CoreArchetypeProfile> = {
     tenXChallenge: 'Over-researching and delaying real-world action until everything looks flawless.',
     tenXShield: 'Hard timed output blocks + mandatory 2-minute rough starts.',
   },
-
-  // ALL 12 ORDERED TWO-COLOR CORE COMBINATIONS (NEVER FLIPPED!)
   'G-B': {
     key: 'G-B',
     name: 'Green-Blue (The Quiet System Architect)',
@@ -163,7 +183,7 @@ export const CORE_ARCHETYPES: Record<string, CoreArchetypeProfile> = {
       'Ship at 65% readiness—louder people with half your skill win simply because they hit send early.',
     ],
     tenXChallenge: 'Hiding in silent preparation instead of shipping output or sending pitches.',
-    tenXShield: 'Pre-built scripts + timed closed-book sprints that force execution before perfection.',
+    tenXShield: 'Pre-built checklists + timed closed-book sprints that force execution before perfection.',
   },
   'B-G': {
     key: 'B-G',
@@ -188,7 +208,7 @@ export const CORE_ARCHETYPES: Record<string, CoreArchetypeProfile> = {
     name: 'Red-Green (The Driven Protector)',
     tagline: 'Fierce ambition wrapped around a fiercely loyal, peace-loving heart.',
     coreNarrative:
-      'In Surrounded by Idiots, Red and Green are opposite speeds living in one mind: fierce drive that refuses to lose (Red) paired with a calm heart that hates senseless drama (Green).',
+      'Red and Green are opposite speeds living in one mind: fierce drive that refuses to lose (Red) paired with a calm heart that hates senseless drama (Green).',
     trapTitle: 'The 3-Day Hustle Sprint / 4-Day Nervous System Crash',
     trapDesc:
       'You get frustrated moving slow, whip yourself into an extreme 72-hour adrenaline sprint across school and hustle, and then your Green nervous system pulls the plug—crashing you into 4 days of exhaustion.',
@@ -253,7 +273,7 @@ export const CORE_ARCHETYPES: Record<string, CoreArchetypeProfile> = {
       'Review active 10X metrics weekly instead of micromanaging every hour.',
     ],
     tenXChallenge: 'Bottlenecking yourself by carrying 100% of every project alone.',
-    tenXShield: 'Strict 1–2 focus pillar cap + structured checklists for delegatable tasks.',
+    tenXShield: 'Strict per-goal 10X toggles + structured checklists for delegatable tasks.',
   },
   'R-Y': {
     key: 'R-Y',
@@ -267,11 +287,11 @@ export const CORE_ARCHETYPES: Record<string, CoreArchetypeProfile> = {
     lieQuote: '“This new opportunity is 10x bigger—I’ll circle back and finish the old one later.”',
     rules: [
       'Kill One Before You Birth One: Zero new projects until an active milestone ships 100%.',
-      'Chop yearly goals into 48-hour scoreboard sprints so your brain gets frequent wins.',
+      'Chop yearly goals into weekly scoreboard checkpoints so your brain gets frequent wins.',
       'Never rely on solitary 4-hour dry reading blocks—use active timed recall tests.',
     ],
     tenXChallenge: 'Novelty fatigue and abandoning the unglamorous final 20% of execution.',
-    tenXShield: 'Short timed sprints + hard pillar focus lock + immediate completion scoreboards.',
+    tenXShield: 'Short timed sprints + monthly checkpoints + immediate completion scoreboards.',
   },
   'Y-R': {
     key: 'Y-R',
@@ -289,7 +309,7 @@ export const CORE_ARCHETYPES: Record<string, CoreArchetypeProfile> = {
       'Follow up systematically on every warm lead you spark instead of only chasing new ones.',
     ],
     tenXChallenge: 'Spreading energy across 6 goals at once and skipping systematic follow-up.',
-    tenXShield: 'Hard 1–2 pillar focus lock + automated calendar/alarm nudges.',
+    tenXShield: 'Selective per-goal 10X focus + automated calendar/alarm nudges.',
   },
   'G-Y': {
     key: 'G-Y',
@@ -343,7 +363,7 @@ export const CORE_ARCHETYPES: Record<string, CoreArchetypeProfile> = {
       'Timebox aesthetic tweaks so you ship projects and study chunks on schedule.',
     ],
     tenXChallenge: 'Over-critiquing your own ideas and restarting plans halfway through.',
-    tenXShield: 'Locked 7-day execution sprints + experiment-framed daily actions.',
+    tenXShield: 'Locked monthly sprint checkpoints + experiment-framed daily actions.',
   },
   'Y-B': {
     key: 'Y-B',
@@ -356,29 +376,104 @@ export const CORE_ARCHETYPES: Record<string, CoreArchetypeProfile> = {
       'Once you figure out how a system works mentally, executing it repeatedly feels dull—so you redesign the method three times instead of letting one proven routine compound.',
     lieQuote: '“Wait, I just thought of an even smarter framework—let me rebuild the plan.”',
     rules: [
-      'Lock one proven method for 14 full days before optimizing the framework.',
+      'Lock one proven method for 30 full days before optimizing the framework.',
       'Measure real daily output (questions solved, clients messaged) rather than plan elegance.',
       'Use active closed-book quizzes to turn study time into a fast game.',
     ],
     tenXChallenge: 'Redesigning systems endlessly instead of executing repetitive daily volume.',
-    tenXShield: 'Locked 10X daily output counters + distraction-free sprint timers.',
+    tenXShield: 'Locked repeating daily drivers + distraction-free sprint timers.',
   },
 };
 
-export function getExternalPlaybookScripts(coreLabel: string, armorLabel: string, isEntrepreneur: boolean) {
-  return [
-    {
-      title: 'Wicked Lecturers, Supervisors & Faculty Gatekeepers',
-      guidance: `Your ${armorLabel} can either trigger defensive tension or make you go quiet when corrected. Disarm their ego in sentence one, then lock a specific follow-up time.`,
-      script:
-        '"Good day Sir/Ma. Thank you for pointing out that gap—I see the exact standard you want now. I am reworking Section 2 using your approach today. May I bring the updated copy to your office on Thursday by 10 AM?"',
-    },
-    {
-      title: isEntrepreneur ? 'Clients Owing Balance & Scope Creep' : "Coursemates, 'Urgent 10k' Debtors & Lazy Group Mates",
-      guidance: `Protect your ${coreLabel} peace by letting your written system or budget play the bad cop—zero shouting, zero emotional essays.`,
-      script: isEntrepreneur
-        ? '"I’m balancing my project schedule this week and need to clear the remaining balance today. If 100% right now is tight, transfer 50% immediately and let’s lock Friday 12 PM for the rest—should I expect the alert now?"'
-        : '"Omo, my budget and exam timetable are locked tight this week so I can’t touch anything outside them. For our group work, I’ve finished Parts 1 and 2—drop your Part 3 by 6 PM so we compile once."',
-    },
-  ];
+// =============================================================================
+// "DOESN'T FIT" CALIBRATION — 2 TIE-BREAKER QUESTIONS + MANUAL BUILDER
+// =============================================================================
+export const CALIBRATION_TIE_BREAKERS = [
+  {
+    id: 'tb_core',
+    title: 'Tie-Breaker 1 — Pure Unwatched Core',
+    prompt:
+      'Zero exams, zero bills, zero people watching for a full Saturday. What naturally gives you the deepest sense of satisfaction?',
+    options: [
+      { color: 'R' as DiscColor, label: 'Crushing a massive target & seeing fast scoreboard progress' },
+      { color: 'Y' as DiscColor, label: 'Spontaneous energy, great conversation, or sparking a fresh creative idea' },
+      { color: 'G' as DiscColor, label: 'Deep quiet peace, zero tension, and unhurried time with trusted people' },
+      { color: 'B' as DiscColor, label: 'Going deep solo into a complex system, craft, or problem until it clicks' },
+    ],
+  },
+  {
+    id: 'tb_armor',
+    title: 'Tie-Breaker 2 — Instant Defense Reflex Under Chaos',
+    prompt:
+      'When someone tries to corner, cheat, or publicly embarrass you on campus, what defense mask snaps on in under 2 seconds?',
+    options: [
+      { color: 'R' as const, label: 'Red Shield — Hard voice, direct pushback, zero softness' },
+      { color: 'Y' as const, label: 'Yellow Shield — Smooth smile, quick wit, social maneuver out' },
+      { color: 'G' as const, label: 'Green Shield — Stay calm, absorb tension, keep the peace' },
+      { color: 'B' as const, label: 'Blue Shield — Go ice cold, pull receipts/facts, lock emotion out' },
+      { color: 'ADAPTIVE' as const, label: 'Adaptive Chameleon — I read the person and switch masks instantly' },
+    ],
+  },
+];
+
+export function buildRecalibratedResult(
+  prev: DiagnosticResult,
+  corePrimary: DiscColor,
+  coreSecondary: DiscColor | null,
+  armorKey: DiscColor | 'ADAPTIVE'
+): DiagnosticResult {
+  const coreIsSingle = !coreSecondary || coreSecondary === corePrimary;
+  const coreKey = coreIsSingle ? corePrimary : `${corePrimary}-${coreSecondary}`;
+  const coreLabel = coreIsSingle
+    ? DISC_COLOR_META[corePrimary].name
+    : `${DISC_COLOR_META[corePrimary].name}-${DISC_COLOR_META[coreSecondary!].name}`;
+
+  const corePct: DiscVector = { R: 10, Y: 10, G: 10, B: 10 };
+  if (coreIsSingle) {
+    corePct[corePrimary] = 64;
+    (['R', 'Y', 'G', 'B'] as DiscColor[]).forEach((c) => {
+      if (c !== corePrimary) corePct[c] = 12;
+    });
+  } else {
+    corePct[corePrimary] = 46;
+    corePct[coreSecondary!] = 34;
+    (['R', 'Y', 'G', 'B'] as DiscColor[]).forEach((c) => {
+      if (c !== corePrimary && c !== coreSecondary) corePct[c] = 10;
+    });
+  }
+
+  const armorPct: DiscVector = { R: 25, Y: 25, G: 25, B: 25 };
+  if (armorKey !== 'ADAPTIVE') {
+    armorPct.R = 14;
+    armorPct.Y = 14;
+    armorPct.G = 14;
+    armorPct.B = 14;
+    armorPct[armorKey] = 58;
+  }
+
+  const maskSplitPct = Math.round(
+    0.5 *
+      (Math.abs(corePct.R - armorPct.R) +
+        Math.abs(corePct.Y - armorPct.Y) +
+        Math.abs(corePct.G - armorPct.G) +
+        Math.abs(corePct.B - armorPct.B))
+  );
+
+  const armorLabel =
+    armorKey === 'ADAPTIVE' ? ARMOR_PROFILES.ADAPTIVE.shortLabel : DISC_COLOR_META[armorKey].name;
+
+  return {
+    ...prev,
+    coreKey,
+    coreLabel,
+    corePrimary,
+    coreSecondary: coreIsSingle ? null : coreSecondary,
+    coreIsSingle,
+    armorKey,
+    armorLabel,
+    corePct,
+    armorPct,
+    maskSplitPct,
+    fitConfirmed: true,
+  };
 }

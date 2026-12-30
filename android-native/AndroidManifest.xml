@@ -34,14 +34,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- WhatsApp Course-Rep Text Forwarding -->
+            <!-- WhatsApp Course-Rep Text & AI JSON Forwarding -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
 
-            <!-- WhatsApp Screenshot Forwarding -->
+            <!-- WhatsApp Timetable / Course-Rep Screenshot Forwarding -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

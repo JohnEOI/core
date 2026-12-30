@@ -1,7 +1,8 @@
-import { CoreAppState } from '../types/core';
+import { AppDraftState, CoreAppState } from '../types/core';
 
 const LOCAL_STATE_KEY = 'core_student_os_state_v1';
 const QUIZ_SESSION_KEY = 'core_student_os_quiz_v1';
+const DRAFTS_KEY = 'core_student_os_drafts_v2';
 const REF_CODE_KEY = 'core_student_os_ref_v1';
 const INBOUND_REF_KEY = 'core_student_os_inbound_ref_v1';
 
@@ -114,6 +115,9 @@ export function createDefaultState(): CoreAppState {
     academicItems: [],
     todayDate: todayIsoDate(),
     todayBlocks: [],
+    overflowBlocks: [],
+    dailyHistory: [],
+    preferredFocusWindow: 'evening',
     rescheduleLog: [],
     sleepTime: '23:00',
   };
@@ -133,6 +137,9 @@ export function loadPersistedState(): CoreAppState {
         profile: { ...defaults.profile, ...(parsed.profile || {}) },
         aiMemory: parsed.aiMemory ?? null,
         customScenarios: Array.isArray(parsed.customScenarios) ? parsed.customScenarios : [],
+        overflowBlocks: Array.isArray(parsed.overflowBlocks) ? parsed.overflowBlocks : [],
+        dailyHistory: Array.isArray(parsed.dailyHistory) ? parsed.dailyHistory : [],
+        preferredFocusWindow: parsed.preferredFocusWindow || 'evening',
       };
     } catch {}
   }
@@ -164,4 +171,59 @@ export function persistState(state: CoreAppState): void {
       })
     );
   } catch {}
+}
+
+// =============================================================================
+// ANDROID RAM-EVICTION DRAFT PERSISTENCE (Survives switching to ChatGPT/Gemini)
+// =============================================================================
+export function loadDrafts(): AppDraftState {
+  const raw = safeGetLocal(DRAFTS_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function updateDrafts(patch: Partial<AppDraftState>): void {
+  const current = loadDrafts();
+  safeSetLocal(DRAFTS_KEY, JSON.stringify({ ...current, ...patch }));
+}
+
+// =============================================================================
+// FULL OFFLINE JSON BACKUP & RESTORE (Survives APK uninstall/reinstall)
+// =============================================================================
+export function exportStateBackupJson(state: CoreAppState): string {
+  return JSON.stringify(
+    {
+      core_backup_version: 2,
+      exported_at: new Date().toISOString(),
+      state,
+    },
+    null,
+    2
+  );
+}
+
+export function parseStateBackupJson(rawText: string): CoreAppState {
+  const parsed = JSON.parse(rawText.trim());
+  const candidate = parsed?.state || parsed;
+  if (!candidate || typeof candidate !== 'object' || !candidate.profile) {
+    throw new Error('This file is not a valid Core backup JSON.');
+  }
+  const defaults = createDefaultState();
+  return {
+    ...defaults,
+    ...candidate,
+    profile: { ...defaults.profile, ...(candidate.profile || {}) },
+    customScenarios: Array.isArray(candidate.customScenarios) ? candidate.customScenarios : [],
+    goals: Array.isArray(candidate.goals) ? candidate.goals : [],
+    timetable: Array.isArray(candidate.timetable) ? candidate.timetable : [],
+    academicItems: Array.isArray(candidate.academicItems) ? candidate.academicItems : [],
+    todayBlocks: Array.isArray(candidate.todayBlocks) ? candidate.todayBlocks : [],
+    overflowBlocks: Array.isArray(candidate.overflowBlocks) ? candidate.overflowBlocks : [],
+    dailyHistory: Array.isArray(candidate.dailyHistory) ? candidate.dailyHistory : [],
+  };
 }

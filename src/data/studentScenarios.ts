@@ -129,7 +129,7 @@ const SHARED_OPTIONS: StudentScenario['options'][] = [
       friction: 0,
     },
   ],
-  // Q5 Options
+  // Q5 Options (Strictly personal/lodge/friend boundary nervous-system check)
   [
     {
       headline: 'Normal day — my mind moved on in 5 minutes',
@@ -147,7 +147,7 @@ const SHARED_OPTIONS: StudentScenario['options'][] = [
     },
     {
       headline: 'Still replaying and analyzing every detail in my head',
-      desc: 'I am replaying the confrontation step-by-step and designing a rule so that kind of rubbish never catches me off guard again.',
+      desc: 'I am replaying the confrontation step-by-step and designing a personal rule so that kind of disrespect never catches me off guard again.',
       core: { B: 3 },
       armor: { B: 1 },
       friction: 2,
@@ -171,7 +171,7 @@ const SHARED_OPTIONS: StudentScenario['options'][] = [
     },
     {
       headline: "Having to be the 'wicked enforcer' every single day",
-      desc: 'Constantly chasing lazy coursemates, debtors, or unreliable vendors and acting tough just so people do what they promised.',
+      desc: 'Constantly chasing lazy coursemates, debtors, or unreliable people and acting tough just so they do what they promised.',
       core: { G: 3, B: 1 },
       armor: {},
       friction: 3,
@@ -195,7 +195,7 @@ const SHARED_OPTIONS: StudentScenario['options'][] = [
   [
     {
       headline: 'The Small-Power Oppressor / Bully',
-      desc: 'Course reps, loud seniors, or clients who love intimidating quiet people and flexing tiny power.',
+      desc: 'Course reps, loud seniors, or gatekeepers who love intimidating quiet people and flexing tiny power.',
       core: { G: 3, B: 1 },
       armor: {},
       friction: 1,
@@ -281,9 +281,9 @@ const CAMPUS_PROMPTS = [
     prompt: 'How do you react to the chaos?',
   },
   {
-    title: 'Scenario 05 — After the Lodge Caretaker or Keke Wahala',
+    title: 'Scenario 05 — 10:00 PM After Checking a Lodge Neighbor or Close Friend',
     scenario:
-      "Earlier today, a lodge neighbor, caretaker, or keke rider tried to cheat or disrespect you, and you had to show them small craze so they wouldn't take you for a fool. You won the argument. Now it is 10:00 PM and you are lying on your bed alone.",
+      "Earlier today, a lodge neighbor, caretaker, or close friend crossed a personal boundary and tried to disrespect your space, so you had to stand your ground firmly and show small craze so they wouldn't take you for a fool. You won the argument. Now it is 10:00 PM and you are lying on your bed alone.",
     prompt: 'How is your body honestly feeling right now?',
   },
   {
@@ -316,11 +316,11 @@ const STUDENT_ENTREPRENEUR_PROMPTS = [
   {
     title: 'Scenario 02 — Group Defense & Partner Blame-Shift',
     scenario:
-      "You are juggling a high-stakes group project defense (or client handover call) after doing 80% of the heavy lifting while a partner barely showed up. A flaw gets spotted, and they speak up fast to blame your section so their own grade or reputation stays clean.",
+      "You are juggling a high-stakes group project defense (or partner handover call) after doing 80% of the heavy lifting while a teammate barely showed up. A flaw gets spotted, and they speak up fast to blame your section so their own grade or reputation stays clean.",
     prompt: 'What is your immediate reflex in that room?',
   },
   {
-    title: 'Scenario 03 — The 3:50 PM Faculty Clearance vs. Client Payout Hold-Up',
+    title: 'Scenario 03 — The 3:50 PM Faculty Clearance vs. Client Delivery',
     scenario:
       'Faculty clearance closes at 4:00 PM today AND you have a client delivery waiting by 5:00 PM. The admin desk is moving slowly and shouting at students while louder people push through the backdoor.',
     prompt: 'What happens inside you?',
@@ -332,9 +332,9 @@ const STUDENT_ENTREPRENEUR_PROMPTS = [
     prompt: 'How do you react to the chaos?',
   },
   {
-    title: 'Scenario 05 — 10:00 PM After Checking a Disrespectful Client or Caretaker',
+    title: 'Scenario 05 — 10:00 PM After Checking a Lodge Caretaker or Close Friend',
     scenario:
-      'Earlier today, a client tried to price you like a beggar (or a lodge caretaker tried to cheat you), and you had to stand your ground firmly so they knew you were not soft. You won the boundary. Now it is 10:00 PM and you are lying on your bed alone.',
+      'Earlier today—completely outside work—a lodge neighbor, caretaker, or close friend crossed a personal line and tried to take your silence for weakness. You had to raise your tone and hold a hard boundary so they knew you were not soft. You won the clash. Now it is 10:00 PM and you are lying on your bed alone.',
     prompt: 'How is your body honestly feeling right now?',
   },
   {
@@ -369,11 +369,6 @@ export function getStudentScenarios(studentType: StudentTrackType): StudentScena
   }));
 }
 
-/**
- * Merges personalized scenarios (from user's own AI, Core backend, or manual edits)
- * onto the base scenarios while strictly preserving the mathematically calibrated
- * DISC Core/Armor/Friction scoring weights for options A–D.
- */
 export function resolveActiveScenarios(
   studentType: StudentTrackType,
   customScenarios: PersonalizedScenarioPatch[] = []

@@ -13,8 +13,9 @@ import {
   AiMemoryProfile,
   AppTab,
   CoreAppState,
+  DiagnosticResult,
   DiscColor,
-  GoalPillar,
+  FocusWindowPref,
   PersonalizedScenarioPatch,
   QuizAnswer,
   RescheduleEntry,
@@ -27,12 +28,25 @@ import { resolveActiveScenarios } from './data/studentScenarios';
 import { ARMOR_PROFILES, CORE_ARCHETYPES } from './data/discProfiles';
 import { computeDiagnosticResult } from './lib/scoringEngine';
 import {
+  loadDrafts,
   loadPersistedState,
   persistState,
   todayIsoDate,
+  updateDrafts,
 } from './lib/storage';
+import {
+  buildDailySchedule,
+  calculateGoalYearlyProgressPct,
+  calculateStreakDays,
+  runMidnightRolloverIfNeeded,
+  slotTasksIntoToday,
+  sortBlocksChronologically,
+  studyMinsToTime,
+  timeToStudyMins,
+} from './lib/scheduleEngine';
 import { initShareSheetListener } from './lib/nativeBridge';
-import { syncProfileToSupabase, syncTodayScheduleToSupabase } from './lib/supabaseClient';
+import { CloudSyncState, syncFullStateToSupabase } from './lib/supabaseClient';
+import { warmupBackendSilently } from './lib/apiClient';
 import { isSharedCoreMemoryPayload, parseMemoryAndScenariosBridgeJson } from './lib/aiBridge';
 import { CoreLogo } from './components/CoreLogo';
 import { LivingRadar } from './components/LivingRadar';
@@ -49,10 +63,19 @@ import { AiMemoryModal } from './components/AiMemoryModal';
 type StageView = 'landing' | 'quiz' | 'reveal' | 'mirror_onboarding' | 'os';
 
 export function App() {
-  const [state, setState] = useState<CoreAppState>(() => loadPersistedState());
+  const initialDrafts = loadDrafts();
+
+  const [state, setState] = useState<CoreAppState>(() => {
+    const loaded = loadPersistedState();
+    return runMidnightRolloverIfNeeded(loaded, todayIsoDate());
+  });
+
   const [stage, setStage] = useState<StageView>(() => {
     const initial = loadPersistedState();
-    if (initial.result && (initial.goals.length > 0 || initial.timetable.length > 0 || initial.todayBlocks.length > 0)) {
+    if (
+      initial.result &&
+      (initial.goals.length > 0 || initial.timetable.length > 0 || initial.todayBlocks.length > 0)
+    ) {
       return 'os';
     }
     if (initial.inProgressQuiz) return 'quiz';
@@ -60,28 +83,61 @@ export function App() {
     return 'landing';
   });
 
-  const [activeTab, setActiveTab] = useState<AppTab>('today');
+  const [activeTab, setActiveTab] = useState<AppTab>(initialDrafts.activeTab || 'today');
   const [pulseColor, setPulseColor] = useState<DiscColor | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [aiMemoryModalOpen, setAiMemoryModalOpen] = useState(false);
-  const [aiMemoryModalTab, setAiMemoryModalTab] = useState<'import' | 'edit' | 'scenarios' | undefined>(undefined);
+  const [aiMemoryModalOpen, setAiMemoryModalOpen] = useState(Boolean(initialDrafts.aiMemoryModalOpen));
+  const [aiMemoryModalTab, setAiMemoryModalTab] = useState<'import' | 'edit' | 'scenarios' | undefined>(
+    initialDrafts.aiMemoryModalTab
+  );
   const [pendingShare, setPendingShare] = useState<SharedIntentPayload | null>(null);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncState>('idle');
 
   const scenarios = useMemo(
     () => resolveActiveScenarios(state.profile.studentType, state.customScenarios),
     [state.profile.studentType, state.customScenarios]
   );
 
+  // 1. Silently wake up Render free tier on app launch
+  useEffect(() => {
+    warmupBackendSilently();
+  }, []);
+
+  // 2. Persist state locally + debounced full cloud sync when logged in
   useEffect(() => {
     persistState(state);
+    if (!state.profile.id || state.profile.id.startsWith('local_')) return;
+    const t = window.setTimeout(() => {
+      syncFullStateToSupabase(state.profile.id!, state)
+        .then(setCloudSyncStatus)
+        .catch(() => setCloudSyncStatus('offline_or_paused'));
+    }, 1200);
+    return () => window.clearTimeout(t);
   }, [state]);
+
+  // 3. Persist active tab across Android app-switching RAM evictions
+  useEffect(() => {
+    updateDrafts({ activeTab });
+  }, [activeTab]);
+
+  // 4. Re-check midnight rollover whenever app returns to foreground
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        const nowDate = todayIsoDate();
+        setState((prev) => runMidnightRolloverIfNeeded(prev, nowDate));
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
 
   const openAiMemoryModal = (tab?: 'import' | 'edit' | 'scenarios') => {
     setAiMemoryModalTab(tab);
     setAiMemoryModalOpen(true);
   };
 
-  // Listen for Android Share Sheet (WhatsApp messages, screenshots, PDFs, OR AI Memory / Custom Scenarios JSON)
+  // 5. Listen for Android Share Sheet (WhatsApp messages, screenshots, PDFs, OR AI Memory / Custom Scenarios JSON)
   useEffect(() => {
     let cleanup = () => {};
     initShareSheetListener((payload) => {
@@ -100,7 +156,7 @@ export function App() {
           openAiMemoryModal(memory ? 'edit' : 'scenarios');
           return;
         } catch {
-          // Fall through to AcademicOS if not valid JSON
+          // Fall through to AcademicOS if not valid memory JSON
         }
       }
 
@@ -115,44 +171,34 @@ export function App() {
     return () => cleanup();
   }, [state.result]);
 
-  const buildTodayFromTimetableAndGoals = (curr: CoreAppState): ScheduleBlock[] => {
-    const todayDow = new Date().getDay();
-    const lockedLectures: ScheduleBlock[] = curr.timetable
-      .filter((t) => t.dayOfWeek === todayDow)
-      .sort((a, b) => a.startTime.localeCompare(b.startTime))
-      .map((t) => ({
-        id: `blk_tt_${t.id}`,
-        start: t.startTime,
-        end: t.endTime,
-        title: `[${t.courseCode}] ${t.title}`,
-        category: 'locked_lecture',
-        locked: true,
-        done: false,
-        alarmRecommended: true,
-      }));
+  // Conflict-free single-task slotting helper (returns timeRange or overflow!)
+  const handleSlotSingleTaskIntoToday = (
+    task: Omit<ScheduleBlock, 'start' | 'end'>
+  ): { slotted: boolean; timeRange?: string } => {
+    const res = slotTasksIntoToday({
+      currentBlocks: state.todayBlocks,
+      currentOverflow: state.overflowBlocks,
+      incomingTasks: [task],
+      sleepTime: state.sleepTime,
+      preferredWindow: state.preferredFocusWindow,
+      respectCurrentTime: false,
+    });
 
-    const focusGoalBlocks: ScheduleBlock[] = curr.goals
-      .filter((g) => g.status === 'active' && g.plan?.daily_instructions?.length)
-      .slice(0, 3)
-      .map((g, i) => {
-        const is10x = curr.focusPillars.includes(g.pillar);
-        const step = g.plan!.daily_instructions[Math.min(g.currentDay - 1, g.plan!.daily_instructions.length - 1)];
-        const startHour = 17 + i;
-        return {
-          id: `blk_g_${g.id}_d${step.day}`,
-          start: `${String(startHour).padStart(2, '0')}:00`,
-          end: `${String(startHour).padStart(2, '0')}:${String(Math.min(55, step.duration_mins || 40)).padStart(2, '0')}`,
-          title: `[${g.pillar.toUpperCase()}${is10x ? ' 10X' : ''}] ${step.action}`,
-          category: is10x ? '10x_focus' : 'maintenance',
-          locked: false,
-          done: false,
-          alarmRecommended: is10x,
-          linkedGoalId: g.id,
-          twoMinFallback: step.two_min_fallback,
-        };
-      });
+    setState((prev) => ({
+      ...prev,
+      todayDate: todayIsoDate(),
+      todayBlocks: res.todayBlocks,
+      overflowBlocks: res.overflowBlocks,
+    }));
 
-    return [...lockedLectures, ...focusGoalBlocks].sort((a, b) => a.start.localeCompare(b.start));
+    if (res.slottedCount > 0) {
+      const added = res.todayBlocks.find((b) => b.id === task.id || b.title === task.title);
+      return {
+        slotted: true,
+        timeRange: added ? `${added.start}–${added.end}` : undefined,
+      };
+    }
+    return { slotted: false };
   };
 
   const handleQuizAnswer = (stepIdx: number, answer: QuizAnswer, colorPulse: DiscColor) => {
@@ -183,39 +229,81 @@ export function App() {
     });
   };
 
-  const handleToggleFocusPillar = (pillar: GoalPillar) => {
-    setState((prev) => {
-      const exists = prev.focusPillars.includes(pillar);
-      let next: GoalPillar[];
-      if (exists) {
-        next = prev.focusPillars.length > 1 ? prev.focusPillars.filter((p) => p !== pillar) : prev.focusPillars;
-      } else {
-        next = prev.focusPillars.length >= 2 ? [prev.focusPillars[1], pillar] : [...prev.focusPillars, pillar];
-      }
-      return { ...prev, focusPillars: next };
-    });
-  };
-
   const handleToggleBlockDone = (blockId: string) => {
     setState((prev) => {
       let delta = 0;
+      let linkedGoalId: string | undefined;
       const nextBlocks = prev.todayBlocks.map((b) => {
         if (b.id !== blockId) return b;
         delta = b.done ? -1 : 1;
+        linkedGoalId = b.linkedGoalId;
         return { ...b, done: !b.done };
       });
-      const updated: CoreAppState = {
+
+      const nextGoals = linkedGoalId
+        ? prev.goals.map((g) =>
+            g.id === linkedGoalId
+              ? { ...g, completedDriversCount: Math.max(0, (g.completedDriversCount || 0) + delta) }
+              : g
+          )
+        : prev.goals;
+
+      return {
         ...prev,
         todayBlocks: nextBlocks,
+        goals: nextGoals,
         profile: {
           ...prev.profile,
           actionToPlanScore: Math.max(0, prev.profile.actionToPlanScore + delta * 5),
         },
       };
-      if (updated.profile.id && !updated.profile.id.startsWith('local_')) {
-        syncTodayScheduleToSupabase(updated.profile.id, updated).catch(() => {});
-      }
-      return updated;
+    });
+  };
+
+  const handleEditBlockTime = (blockId: string, newStart: string, newDurationMins: number) => {
+    setState((prev) => {
+      const startMin = timeToStudyMins(newStart, true);
+      const endStr = studyMinsToTime(startMin + Math.max(15, Math.min(180, newDurationMins)));
+      const updated = prev.todayBlocks.map((b) =>
+        b.id === blockId ? { ...b, start: newStart, end: endStr, durationMins: newDurationMins } : b
+      );
+      return {
+        ...prev,
+        todayBlocks: sortBlocksChronologically(updated),
+      };
+    });
+  };
+
+  const handleMoveOverflowToToday = (blockId: string) => {
+    setState((prev) => {
+      const target = prev.overflowBlocks.find((o) => o.id === blockId);
+      if (!target) return prev;
+      const remainingOverflow = prev.overflowBlocks.filter((o) => o.id !== blockId);
+      const res = slotTasksIntoToday({
+        currentBlocks: prev.todayBlocks,
+        currentOverflow: remainingOverflow,
+        incomingTasks: [
+          {
+            id: target.id,
+            title: target.title,
+            category: target.category,
+            locked: false,
+            done: false,
+            durationMins: target.durationMins || 35,
+            alarmRecommended: target.alarmRecommended,
+            linkedGoalId: target.linkedGoalId,
+            twoMinFallback: target.twoMinFallback,
+          },
+        ],
+        sleepTime: prev.sleepTime,
+        preferredWindow: prev.preferredFocusWindow,
+        respectCurrentTime: false,
+      });
+      return {
+        ...prev,
+        todayBlocks: res.todayBlocks,
+        overflowBlocks: res.overflowBlocks,
+      };
     });
   };
 
@@ -236,6 +324,15 @@ export function App() {
   };
 
   const isCockpitWide = stage === 'os';
+  const active10xGoalsCount = state.goals.filter((g) => g.status === 'active' && g.is10xFocus).length;
+  const avgYearlyPct =
+    state.goals.length > 0
+      ? Math.round(
+          state.goals.reduce((acc, g) => acc + calculateGoalYearlyProgressPct(g), 0) /
+            state.goals.length
+        )
+      : 0;
+  const streakDays = calculateStreakDays(state.dailyHistory, state.todayBlocks);
 
   return (
     <div className={`app-shell ${isCockpitWide ? 'cockpit-wide' : ''}`}>
@@ -254,7 +351,7 @@ export function App() {
             {(
               [
                 ['today', 'Today', <CalendarClock key="t" size={15} />],
-                ['goals', '4 Pillars (10X)', <Target key="g" size={15} />],
+                ['goals', 'Yearly Goals', <Target key="g" size={15} />],
                 ['academics', 'Academics & PDFs', <GraduationCap key="a" size={15} />],
                 ['mirror', 'Deep Mirror', <Shield key="m" size={15} />],
               ] as [AppTab, string, React.ReactNode][]
@@ -287,11 +384,11 @@ export function App() {
           <button type="button" className="btn-ghost" onClick={() => setAuthModalOpen(true)}>
             {state.profile.email ? (
               <>
-                <UserCheck size={14} color="#5DD62C" /> {state.profile.name || 'Synced'}
+                <UserCheck size={14} color="#5DD62C" /> {state.profile.name || 'Backup'}
               </>
             ) : (
               <>
-                <LogIn size={14} /> Sync / Log In
+                <LogIn size={14} /> Sync / Backup
               </>
             )}
           </button>
@@ -359,6 +456,9 @@ export function App() {
               result: p.result ? { ...p.result, fitConfirmed } : null,
             }))
           }
+          onRecalibrateResult={(updated: DiagnosticResult) =>
+            setState((p) => ({ ...p, result: updated }))
+          }
           onRetakeQuiz={() => {
             setState((p) => ({
               ...p,
@@ -396,21 +496,21 @@ export function App() {
                 label={`${state.result.coreLabel} Core • ${ARMOR_PROFILES[state.result.armorKey].shortLabel}`}
               />
 
-              <div className="inset-panel" style={{ marginTop: '1rem' }}>
-                <div style={{ fontSize: '0.84rem', fontWeight: 700, marginBottom: '0.2rem' }}>
+              <div className="inset-panel" style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>
                   {(CORE_ARCHETYPES[state.result.coreKey] || CORE_ARCHETYPES['G-B']).name}
                 </div>
-                <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.6rem' }}>
-                  10X Focus Pillars:{' '}
-                  <strong style={{ color: 'var(--accent-lime)' }}>
-                    {state.focusPillars.map((p) => p.toUpperCase()).join(' + ')}
-                  </strong>
-                </p>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Action-to-Planning Ratio</span>
-                  <span className="font-mono" style={{ color: 'var(--accent-lime)' }}>
-                    +{state.profile.actionToPlanScore} pts
-                  </span>
+                  <span style={{ color: 'var(--text-secondary)' }}>Yearly Goal Progress</span>
+                  <span className="font-mono" style={{ color: 'var(--accent-lime)' }}>{avgYearlyPct}%</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem' }}>
+                  <span style={{ color: 'var(--text-secondary)' }}>Active 10X Goals</span>
+                  <span className="font-mono" style={{ color: 'var(--accent-lime)' }}>{active10xGoalsCount}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem' }}>
+                  <span style={{ color: 'var(--text-secondary)' }}>Execution Streak</span>
+                  <span className="font-mono" style={{ color: 'var(--accent-lime)' }}>{streakDays}d</span>
                 </div>
               </div>
             </div>
@@ -420,40 +520,70 @@ export function App() {
             {activeTab === 'today' && (
               <TodayCockpit
                 blocks={state.todayBlocks}
+                overflowBlocks={state.overflowBlocks}
+                dailyHistory={state.dailyHistory}
                 timetable={state.timetable}
                 academicItems={state.academicItems}
                 result={state.result}
                 aiMemory={state.aiMemory}
                 sleepTime={state.sleepTime}
+                preferredFocusWindow={state.preferredFocusWindow}
                 rescheduleLog={state.rescheduleLog}
                 onToggleBlockDone={handleToggleBlockDone}
                 onUpdateSchedule={(updatedBlocks, logEntry) =>
                   setState((prev) => ({
                     ...prev,
                     todayDate: todayIsoDate(),
-                    todayBlocks: updatedBlocks,
+                    todayBlocks: sortBlocksChronologically(updatedBlocks),
                     rescheduleLog: logEntry ? [logEntry, ...prev.rescheduleLog] : prev.rescheduleLog,
                   }))
                 }
-                onRebuildFromTimetable={() =>
+                onEditBlockTime={handleEditBlockTime}
+                onDeleteBlock={(blockId) =>
                   setState((prev) => ({
                     ...prev,
-                    todayDate: todayIsoDate(),
-                    todayBlocks: buildTodayFromTimetableAndGoals(prev),
+                    todayBlocks: prev.todayBlocks.filter((b) => b.id !== blockId),
                   }))
                 }
+                onMoveOverflowToToday={handleMoveOverflowToToday}
+                onDismissOverflow={(blockId) =>
+                  setState((prev) => ({
+                    ...prev,
+                    overflowBlocks: prev.overflowBlocks.filter((o) => o.id !== blockId),
+                  }))
+                }
+                onRebuildFromTimetable={() =>
+                  setState((prev) => {
+                    const built = buildDailySchedule({
+                      timetable: prev.timetable,
+                      goals: prev.goals,
+                      academicItems: prev.academicItems,
+                      sleepTime: prev.sleepTime,
+                      preferredWindow: prev.preferredFocusWindow,
+                    });
+                    return {
+                      ...prev,
+                      todayDate: todayIsoDate(),
+                      todayBlocks: built.todayBlocks,
+                      overflowBlocks: built.overflowBlocks,
+                    };
+                  })
+                }
                 onChangeSleepTime={(sleepTime) => setState((prev) => ({ ...prev, sleepTime }))}
+                onChangePreferredWindow={(preferredFocusWindow: FocusWindowPref) =>
+                  setState((prev) => ({ ...prev, preferredFocusWindow }))
+                }
               />
             )}
 
             {activeTab === 'goals' && (
               <YearlyGoals10X
                 goals={state.goals}
-                focusPillars={state.focusPillars}
+                todayBlocks={state.todayBlocks}
+                dailyHistory={state.dailyHistory}
                 result={state.result}
                 profile={state.profile}
                 aiMemory={state.aiMemory}
-                onToggleFocusPillar={handleToggleFocusPillar}
                 onAddGoals={(newGoals: YearlyGoal[]) =>
                   setState((prev) => ({ ...prev, goals: [...newGoals, ...prev.goals] }))
                 }
@@ -469,12 +599,7 @@ export function App() {
                     goals: prev.goals.filter((g) => g.id !== goalId),
                   }))
                 }
-                onPushTaskToToday={(block: ScheduleBlock) =>
-                  setState((prev) => ({
-                    ...prev,
-                    todayBlocks: [...prev.todayBlocks, block].sort((a, b) => a.start.localeCompare(b.start)),
-                  }))
-                }
+                onSlotTaskIntoToday={handleSlotSingleTaskIntoToday}
               />
             )}
 
@@ -482,10 +607,11 @@ export function App() {
               <AcademicOS
                 timetable={state.timetable}
                 academicItems={state.academicItems}
+                aiMemory={state.aiMemory}
                 pendingShare={pendingShare}
                 onClearPendingShare={() => setPendingShare(null)}
-                onAddTimetableSlot={(slot: TimetableSlot) =>
-                  setState((prev) => ({ ...prev, timetable: [...prev.timetable, slot] }))
+                onAddTimetableSlots={(slots: TimetableSlot[]) =>
+                  setState((prev) => ({ ...prev, timetable: [...prev.timetable, ...slots] }))
                 }
                 onDeleteTimetableSlot={(id: string) =>
                   setState((prev) => ({
@@ -493,15 +619,29 @@ export function App() {
                     timetable: prev.timetable.filter((s) => s.id !== id),
                   }))
                 }
-                onAddAcademicItem={(item: AcademicItem, autoBlocks?: ScheduleBlock[]) =>
-                  setState((prev) => ({
-                    ...prev,
-                    academicItems: [item, ...prev.academicItems],
-                    todayBlocks:
-                      autoBlocks && autoBlocks.length > 0
-                        ? [...prev.todayBlocks, ...autoBlocks].sort((a, b) => a.start.localeCompare(b.start))
-                        : prev.todayBlocks,
-                  }))
+                onAddAcademicItem={(
+                  item: AcademicItem,
+                  autoTasks?: Omit<ScheduleBlock, 'start' | 'end'>[]
+                ) =>
+                  setState((prev) => {
+                    if (!autoTasks || autoTasks.length === 0) {
+                      return { ...prev, academicItems: [item, ...prev.academicItems] };
+                    }
+                    const res = slotTasksIntoToday({
+                      currentBlocks: prev.todayBlocks,
+                      currentOverflow: prev.overflowBlocks,
+                      incomingTasks: autoTasks,
+                      sleepTime: prev.sleepTime,
+                      preferredWindow: prev.preferredFocusWindow,
+                      respectCurrentTime: false,
+                    });
+                    return {
+                      ...prev,
+                      academicItems: [item, ...prev.academicItems],
+                      todayBlocks: res.todayBlocks,
+                      overflowBlocks: res.overflowBlocks,
+                    };
+                  })
                 }
                 onUpdateAcademicItem={(updated: AcademicItem) =>
                   setState((prev) => ({
@@ -509,12 +649,7 @@ export function App() {
                     academicItems: prev.academicItems.map((i) => (i.id === updated.id ? updated : i)),
                   }))
                 }
-                onPushBlockToToday={(block: ScheduleBlock) =>
-                  setState((prev) => ({
-                    ...prev,
-                    todayBlocks: [...prev.todayBlocks, block].sort((a, b) => a.start.localeCompare(b.start)),
-                  }))
-                }
+                onSlotTaskIntoToday={handleSlotSingleTaskIntoToday}
               />
             )}
 
@@ -528,6 +663,9 @@ export function App() {
                     ...p,
                     result: p.result ? { ...p.result, fitConfirmed } : null,
                   }))
+                }
+                onRecalibrateResult={(updated: DiagnosticResult) =>
+                  setState((p) => ({ ...p, result: updated }))
                 }
                 onRetakeQuiz={() => {
                   setState((p) => ({
@@ -552,7 +690,7 @@ export function App() {
             {(
               [
                 ['today', 'Today', <CalendarClock key="mt" size={18} />],
-                ['goals', '10X Goals', <Target key="mg" size={18} />],
+                ['goals', 'Goals', <Target key="mg" size={18} />],
                 ['academics', 'Academics', <GraduationCap key="ma" size={18} />],
                 ['mirror', 'Mirror', <Shield key="mm" size={18} />],
               ] as [AppTab, string, React.ReactNode][]
@@ -571,10 +709,11 @@ export function App() {
         </nav>
       )}
 
-      {/* Cross-Device Auth Modal */}
+      {/* Cloud Sync & Offline JSON Backup Modal */}
       <AuthModal
         open={authModalOpen}
-        profile={state.profile}
+        state={state}
+        cloudSyncStatus={cloudSyncStatus}
         onClose={() => setAuthModalOpen(false)}
         onAuthSuccess={(userId, meta) => {
           setState((prev) => {
@@ -582,11 +721,17 @@ export function App() {
               ...prev,
               profile: { ...prev.profile, ...meta, id: userId },
             };
-            if (!userId.startsWith('local_') && next.result) {
-              syncProfileToSupabase(userId, next).catch(() => {});
+            if (!userId.startsWith('local_')) {
+              syncFullStateToSupabase(userId, next)
+                .then(setCloudSyncStatus)
+                .catch(() => setCloudSyncStatus('offline_or_paused'));
             }
             return next;
           });
+        }}
+        onRestoreBackup={(restored) => {
+          setState(runMidnightRolloverIfNeeded(restored, todayIsoDate()));
+          if (restored.result) setStage('os');
         }}
       />
 

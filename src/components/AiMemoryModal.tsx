@@ -12,6 +12,7 @@ import {
   Sparkles,
   Trash2,
   Wand2,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -26,6 +27,7 @@ import {
   copyAndOpenExternalAi,
   copyTextReliable,
   EXTERNAL_AI_META,
+  FIX_FORMAT_JSON_PROMPT,
   formatAiMemoryForPrompt,
   parseMemoryAndScenariosBridgeJson,
   parseScenariosBridgeJson,
@@ -33,6 +35,7 @@ import {
 } from '../lib/aiBridge';
 import { apiPersonalizeScenarios } from '../lib/apiClient';
 import { resolveActiveScenarios } from '../data/studentScenarios';
+import { loadDrafts, updateDrafts } from '../lib/storage';
 
 interface AiMemoryModalProps {
   open: boolean;
@@ -65,14 +68,15 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
   onUpdateCustomScenarios,
   onClearMemory,
 }) => {
+  const savedDrafts = loadDrafts();
   const [tab, setTab] = useState<'import' | 'edit' | 'scenarios'>(
-    initialTab || (aiMemory ? 'edit' : 'import')
+    initialTab || savedDrafts.aiMemoryModalTab || (aiMemory ? 'edit' : 'import')
   );
   const [selectedAi, setSelectedAi] = useState<ExternalAiProvider>(
     aiMemory?.sourceAi && aiMemory.sourceAi !== 'other' ? aiMemory.sourceAi : 'chatgpt'
   );
   const [includeScenariosInPrompt, setIncludeScenariosInPrompt] = useState(true);
-  const [pastedJson, setPastedJson] = useState('');
+  const [pastedJson, setPastedJson] = useState(savedDrafts.aiMemoryPaste || '');
   const [statusNote, setStatusNote] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -100,7 +104,7 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setTab(initialTab || (aiMemory ? 'edit' : 'import'));
+    if (initialTab) setTab(initialTab);
     setStatusNote('');
     setErrorMsg('');
     setEditLevel(aiMemory?.academicLevel || '');
@@ -119,6 +123,15 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
         : studentType === 'student_entrepreneur'
     );
   }, [open, aiMemory, initialTab, studentType]);
+
+  // Survive Android RAM eviction when switching out to ChatGPT/Gemini/Claude
+  useEffect(() => {
+    updateDrafts({
+      aiMemoryModalOpen: open,
+      aiMemoryModalTab: tab,
+      aiMemoryPaste: pastedJson,
+    });
+  }, [open, tab, pastedJson]);
 
   if (!open) return null;
 
@@ -155,8 +168,13 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
     setStatusNote(
       ok
         ? 'Deep Forensic Prompt copied! Send it to ChatGPT, Gemini, or Claude, then paste the JSON reply below.'
-        : 'Could not auto-copy on this device — select and copy manually.'
+        : 'Could not auto-copy on this device.'
     );
+  };
+
+  const handleCopyFixFormat = async () => {
+    await copyTextReliable(FIX_FORMAT_JSON_PROMPT);
+    setStatusNote('Fix-Format prompt copied! Send it to your AI so it converts its reply into strict JSON.');
   };
 
   const handlePasteFromClipboard = async (setter: (v: string) => void) => {
@@ -197,8 +215,8 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
       setPastedJson('');
       setStatusNote(
         parsedScenarios.length > 0
-          ? `Imported your deep memory AND ${parsedScenarios.length} custom rewritten scenarios! Review or edit any outdated detail (like your level) below.`
-          : 'Deep memory imported! Review and edit any details below, then switch to "8 Scenarios" to rewrite your quiz.'
+          ? `Imported your deep memory AND ${parsedScenarios.length} custom rewritten scenarios! Edit any outdated field (like your level) below.`
+          : 'Deep memory imported! Edit any details below, then switch to "8 Scenarios" to rewrite your quiz.'
       );
       setTab('edit');
     } catch (err: any) {
@@ -218,10 +236,10 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
   const handleRewriteScenariosInCore = async () => {
     setErrorMsg('');
     setStatusNote('');
-    const mem = aiMemory ? buildCurrentEditedMemory() : buildCurrentEditedMemory();
+    const mem = buildCurrentEditedMemory();
     const formatted = formatAiMemoryForPrompt(mem);
     if (formatted.length < 15) {
-      setErrorMsg('Add your level, courses, hustles, or summary in "Edit Memory" first so Core has real details to write from.');
+      setErrorMsg('Add your level, courses, hustles, or summary in "Edit Memory" first.');
       return;
     }
 
@@ -372,7 +390,6 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
           Import deep context from ChatGPT, Gemini, or Claude, edit anything outdated or missing yourself, and rewrite all 8 diagnostic scenarios around your real life.
         </p>
 
-        {/* 3-Tab Switcher */}
         <div className="grid-3" style={{ marginBottom: '1rem', gap: '0.45rem' }}>
           <button
             type="button"
@@ -401,44 +418,30 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
         </div>
 
         {statusNote && (
-          <div
-            className="inset-panel"
-            style={{
-              borderColor: 'var(--accent-lime)',
-              color: 'var(--accent-lime)',
-              fontSize: '0.82rem',
-              marginBottom: '0.85rem',
-            }}
-          >
+          <div className="inset-panel" style={{ borderColor: 'var(--accent-lime)', color: 'var(--accent-lime)', fontSize: '0.82rem', marginBottom: '0.85rem' }}>
             <CheckCircle2 size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
             {statusNote}
           </div>
         )}
 
-        {errorMsg && <div className="error-banner">{errorMsg}</div>}
+        {errorMsg && (
+          <div className="error-banner">
+            <span>{errorMsg}</span>
+            <button type="button" className="btn-secondary" onClick={handleCopyFixFormat} style={{ alignSelf: 'flex-start', fontSize: '0.76rem' }}>
+              <Wrench size={13} /> Copy Fix-Format Prompt
+            </button>
+          </div>
+        )}
 
-        {/* ================================================================= */}
-        {/* TAB 1: IMPORT FROM USER'S AI (DEEP FORENSIC PROMPT)               */}
-        {/* ================================================================= */}
         {tab === 'import' && (
           <div className="anim-enter">
             <div className="inset-panel" style={{ marginBottom: '0.9rem' }}>
               <span className="field-label">Step 1 — Copy Deep Forensic Prompt & Open Your AI</span>
               <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.65rem' }}>
-                This upgraded prompt explicitly stops your AI from being shallow—pulling your real courses, projects, hustles, people dynamics, struggles, and optionally rewriting all 8 scenarios in one shot.
+                Pulls your real courses, projects, hustles, people dynamics, struggles, and optionally rewrites all 8 scenarios (with Scenario 5 strictly personal/campus — never clients).
               </p>
 
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  fontSize: '0.82rem',
-                  color: 'var(--text-primary)',
-                  marginBottom: '0.75rem',
-                  cursor: 'pointer',
-                }}
-              >
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', color: 'var(--text-primary)', marginBottom: '0.75rem', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={includeScenariosInPrompt}
@@ -461,21 +464,14 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={handleCopyPromptOnly}
-                style={{ width: '100%' }}
-              >
+              <button type="button" className="btn-ghost" onClick={handleCopyPromptOnly} style={{ width: '100%' }}>
                 <Copy size={13} /> Copy Full Deep Prompt Only
               </button>
             </div>
 
             <div className="inset-panel" style={{ marginBottom: '0.9rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
-                <span className="field-label" style={{ marginBottom: 0 }}>
-                  Step 2 — Paste Your AI&apos;s JSON Output
-                </span>
+                <span className="field-label" style={{ marginBottom: 0 }}>Step 2 — Paste Your AI&apos;s JSON Output</span>
                 <button
                   type="button"
                   className="btn-ghost"
@@ -493,19 +489,10 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
                 placeholder="Paste the full JSON reply from ChatGPT, Gemini, or Claude here..."
                 style={{ fontSize: '0.76rem' }}
               />
-              <p style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.4rem' }}>
-                After importing, Core switches automatically to <strong>Edit Memory</strong> so you can fix anything outdated (e.g., update your level or add extra details).
-              </p>
             </div>
 
             <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={!pastedJson.trim()}
-                onClick={handleImportJson}
-                style={{ flex: 1 }}
-              >
+              <button type="button" className="btn-primary" disabled={!pastedJson.trim()} onClick={handleImportJson} style={{ flex: 1 }}>
                 Import Deep Memory Into Core
               </button>
               <button type="button" className="btn-ghost" onClick={() => setTab('edit')}>
@@ -515,170 +502,70 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
           </div>
         )}
 
-        {/* ================================================================= */}
-        {/* TAB 2: FULL MANUAL MEMORY EDITOR (FIX LEVEL, ADD DETAILS, SAVE)   */}
-        {/* ================================================================= */}
         {tab === 'edit' && (
           <div className="anim-enter" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <div className="grid-2">
               <div>
-                <label className="field-label" htmlFor="mem-level">
-                  Current Academic Level
-                </label>
-                <input
-                  id="mem-level"
-                  className="input-field"
-                  value={editLevel}
-                  onChange={(e) => setEditLevel(e.target.value)}
-                  placeholder="e.g., 400 Level"
-                />
+                <label className="field-label" htmlFor="mem-level">Current Academic Level</label>
+                <input id="mem-level" className="input-field" value={editLevel} onChange={(e) => setEditLevel(e.target.value)} placeholder="e.g., 400 Level" />
               </div>
               <div>
-                <label className="field-label" htmlFor="mem-uni">
-                  University & Department
-                </label>
-                <input
-                  id="mem-uni"
-                  className="input-field"
-                  value={editUniDept}
-                  onChange={(e) => setEditUniDept(e.target.value)}
-                  placeholder="e.g., FUTMinna — Mechatronics"
-                />
+                <label className="field-label" htmlFor="mem-uni">University & Department</label>
+                <input id="mem-uni" className="input-field" value={editUniDept} onChange={(e) => setEditUniDept(e.target.value)} placeholder="e.g., FUTMinna — Mechatronics" />
               </div>
             </div>
 
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                fontSize: '0.84rem',
-                color: 'var(--text-primary)',
-                cursor: 'pointer',
-              }}
-            >
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.84rem', color: 'var(--text-primary)', cursor: 'pointer' }}>
               <input
                 type="checkbox"
                 checked={editEntrepreneur}
                 onChange={(e) => setEditEntrepreneur(e.target.checked)}
                 style={{ accentColor: '#5DD62C', width: 16, height: 16 }}
               />
-              <span>Student-Entrepreneur Mode (include clients, ventures & cashflow in scenarios)</span>
+              <span>Student-Entrepreneur Mode (include clients, ventures & cashflow)</span>
             </label>
 
             <div>
-              <label className="field-label" htmlFor="mem-summary">
-                Detailed Personal Summary
-              </label>
-              <textarea
-                id="mem-summary"
-                className="textarea-field"
-                rows={4}
-                value={editSummary}
-                onChange={(e) => setEditSummary(e.target.value)}
-                placeholder="Who you are, what you're studying, what you're building, and what matters most this year..."
-              />
+              <label className="field-label" htmlFor="mem-summary">Detailed Personal Summary</label>
+              <textarea id="mem-summary" className="textarea-field" rows={4} value={editSummary} onChange={(e) => setEditSummary(e.target.value)} placeholder="Who you are, what you're studying, what you're building..." />
             </div>
 
             <div className="grid-2">
               <div>
-                <label className="field-label" htmlFor="mem-courses">
-                  Courses & Academic Obligations (1 per line)
-                </label>
-                <textarea
-                  id="mem-courses"
-                  className="textarea-field"
-                  rows={4}
-                  value={editCourses}
-                  onChange={(e) => setEditCourses(e.target.value)}
-                  placeholder={"Control Engineering\nRobotics & Embedded Systems\n400L SIWES / Group Project"}
-                />
+                <label className="field-label" htmlFor="mem-courses">Courses & Academic Obligations (1 per line)</label>
+                <textarea id="mem-courses" className="textarea-field" rows={4} value={editCourses} onChange={(e) => setEditCourses(e.target.value)} />
               </div>
               <div>
-                <label className="field-label" htmlFor="mem-hustles">
-                  Side Hustles, Agencies & Skills (1 per line)
-                </label>
-                <textarea
-                  id="mem-hustles"
-                  className="textarea-field"
-                  rows={4}
-                  value={editHustles}
-                  onChange={(e) => setEditHustles(e.target.value)}
-                  placeholder={"Shopify / Wix CRO Freelancing\nAgency Client Outreach\nPython & Video Grading"}
-                />
+                <label className="field-label" htmlFor="mem-hustles">Side Hustles, Agencies & Skills (1 per line)</label>
+                <textarea id="mem-hustles" className="textarea-field" rows={4} value={editHustles} onChange={(e) => setEditHustles(e.target.value)} />
               </div>
             </div>
 
             <div className="grid-2">
               <div>
-                <label className="field-label" htmlFor="mem-projects">
-                  Active Projects & Builds (1 per line)
-                </label>
-                <textarea
-                  id="mem-projects"
-                  className="textarea-field"
-                  rows={3}
-                  value={editProjects}
-                  onChange={(e) => setEditProjects(e.target.value)}
-                  placeholder={"Core Student OS APK\nCold Outreach Web App\nAgency Site"}
-                />
+                <label className="field-label" htmlFor="mem-projects">Active Projects & Builds (1 per line)</label>
+                <textarea id="mem-projects" className="textarea-field" rows={3} value={editProjects} onChange={(e) => setEditProjects(e.target.value)} />
               </div>
               <div>
-                <label className="field-label" htmlFor="mem-struggles">
-                  Recurring Struggles & Triggers (1 per line)
-                </label>
-                <textarea
-                  id="mem-struggles"
-                  className="textarea-field"
-                  rows={3}
-                  value={editStruggles}
-                  onChange={(e) => setEditStruggles(e.target.value)}
-                  placeholder={"Balancing lectures with client deadlines\nPower outages before submissions"}
-                />
+                <label className="field-label" htmlFor="mem-struggles">Recurring Struggles & Triggers (1 per line)</label>
+                <textarea id="mem-struggles" className="textarea-field" rows={3} value={editStruggles} onChange={(e) => setEditStruggles(e.target.value)} />
               </div>
             </div>
 
             <div className="grid-2">
               <div>
-                <label className="field-label" htmlFor="mem-goals">
-                  Active Yearly Goals (1 per line)
-                </label>
-                <textarea
-                  id="mem-goals"
-                  className="textarea-field"
-                  rows={3}
-                  value={editGoals}
-                  onChange={(e) => setEditGoals(e.target.value)}
-                  placeholder={"First-class 400L GPA\nConsistent international client revenue"}
-                />
+                <label className="field-label" htmlFor="mem-goals">Active Yearly Goals (1 per line)</label>
+                <textarea id="mem-goals" className="textarea-field" rows={3} value={editGoals} onChange={(e) => setEditGoals(e.target.value)} />
               </div>
               <div>
-                <label className="field-label" htmlFor="mem-people">
-                  Key People & Dynamics (1 per line)
-                </label>
-                <textarea
-                  id="mem-people"
-                  className="textarea-field"
-                  rows={3}
-                  value={editPeople}
-                  onChange={(e) => setEditPeople(e.target.value)}
-                  placeholder={"Agency teammates\nEngineering project group\nSiblings at home"}
-                />
+                <label className="field-label" htmlFor="mem-people">Key People & Dynamics (1 per line)</label>
+                <textarea id="mem-people" className="textarea-field" rows={3} value={editPeople} onChange={(e) => setEditPeople(e.target.value)} />
               </div>
             </div>
 
             <div>
-              <label className="field-label" htmlFor="mem-extra">
-                Extra Notes & Manual Additions (Anything Your AI Missed or Got Wrong)
-              </label>
-              <textarea
-                id="mem-extra"
-                className="textarea-field"
-                rows={3}
-                value={editExtraNotes}
-                onChange={(e) => setEditExtraNotes(e.target.value)}
-                placeholder="Add any extra context, current exam schedule, new venture, or personal quirks..."
-              />
+              <label className="field-label" htmlFor="mem-extra">Extra Notes & Manual Additions</label>
+              <textarea id="mem-extra" className="textarea-field" rows={3} value={editExtraNotes} onChange={(e) => setEditExtraNotes(e.target.value)} />
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', marginTop: '0.25rem' }}>
@@ -722,9 +609,6 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
           </div>
         )}
 
-        {/* ================================================================= */}
-        {/* TAB 3: REWRITE, PREVIEW & MANUALLY EDIT ALL 8 SCENARIOS           */}
-        {/* ================================================================= */}
         {tab === 'scenarios' && (
           <div className="anim-enter">
             <div className="inset-panel" style={{ marginBottom: '0.9rem', borderColor: 'var(--border-forest)' }}>
@@ -732,17 +616,11 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
                 GENERATE ALL 8 SCENARIOS FROM YOUR EDITED MEMORY
               </span>
               <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
-                This actually rewrites every scenario story, title, and option A–D wording around your edited profile (while keeping Core&apos;s DISC math intact).
+                Rewrites every scenario story, title, and option A–D wording around your edited profile (with Scenario 5 strictly personal/campus — never clients).
               </p>
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.65rem' }}>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={rewritingInCore}
-                  onClick={handleRewriteScenariosInCore}
-                  style={{ flex: '1 1 200px' }}
-                >
+                <button type="button" className="btn-primary" disabled={rewritingInCore} onClick={handleRewriteScenariosInCore} style={{ flex: '1 1 200px' }}>
                   {rewritingInCore ? (
                     <>
                       <Loader2 size={15} /> Rewriting 8 Scenarios...
@@ -753,13 +631,7 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
                     </>
                   )}
                 </button>
-
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setScenarioPasteOpen((v) => !v)}
-                  style={{ flex: '1 1 200px' }}
-                >
+                <button type="button" className="btn-secondary" onClick={() => setScenarioPasteOpen((v) => !v)} style={{ flex: '1 1 200px' }}>
                   <Sparkles size={14} /> Rewrite in My Own AI (Free)
                 </button>
               </div>
@@ -779,18 +651,11 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
                       </button>
                     ))}
                   </div>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={handleCopyScenarioPromptOnly}
-                    style={{ width: '100%', marginBottom: '0.6rem' }}
-                  >
+                  <button type="button" className="btn-ghost" onClick={handleCopyScenarioPromptOnly} style={{ width: '100%', marginBottom: '0.6rem' }}>
                     <Copy size={13} /> Copy 8-Scenario Rewrite Prompt
                   </button>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
-                    <span className="field-label" style={{ marginBottom: 0 }}>
-                      Paste JSON With Rewritten Scenarios
-                    </span>
+                    <span className="field-label" style={{ marginBottom: 0 }}>Paste JSON With Rewritten Scenarios</span>
                     <button
                       type="button"
                       className="btn-ghost"
@@ -808,20 +673,13 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
                     placeholder="Paste the JSON reply containing custom_scenarios..."
                     style={{ fontSize: '0.76rem' }}
                   />
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={!scenarioPasteText.trim()}
-                    onClick={handleImportScenariosJson}
-                    style={{ width: '100%', marginTop: '0.55rem' }}
-                  >
+                  <button type="button" className="btn-primary" disabled={!scenarioPasteText.trim()} onClick={handleImportScenariosJson} style={{ width: '100%', marginTop: '0.55rem' }}>
                     Apply Rewritten Scenarios
                   </button>
                 </div>
               )}
             </div>
 
-            {/* Preview & Manual Edit List of All 8 Scenarios */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.55rem' }}>
               <span className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                 ACTIVE QUIZ SCENARIOS ({personalizedCount}/8 PERSONALIZED)
@@ -845,34 +703,12 @@ export const AiMemoryModal: React.FC<AiMemoryModalProps> = ({
               {activeScenarios.map((scen, idx) => {
                 const isEditing = editingScenarioIdx === idx;
                 return (
-                  <div
-                    key={scen.id}
-                    className="inset-panel"
-                    style={{
-                      borderColor: scen.isPersonalized ? 'var(--border-forest)' : 'var(--border-subtle)',
-                    }}
-                  >
+                  <div key={scen.id} className="inset-panel" style={{ borderColor: scen.isPersonalized ? 'var(--border-forest)' : 'var(--border-subtle)' }}>
                     {isEditing ? (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                        <input
-                          className="input-field"
-                          value={editScenTitle}
-                          onChange={(e) => setEditScenTitle(e.target.value)}
-                          placeholder="Scenario title"
-                        />
-                        <textarea
-                          className="textarea-field"
-                          rows={4}
-                          value={editScenBody}
-                          onChange={(e) => setEditScenBody(e.target.value)}
-                          placeholder="Scenario situation"
-                        />
-                        <input
-                          className="input-field"
-                          value={editScenPrompt}
-                          onChange={(e) => setEditScenPrompt(e.target.value)}
-                          placeholder="Question prompt"
-                        />
+                        <input className="input-field" value={editScenTitle} onChange={(e) => setEditScenTitle(e.target.value)} />
+                        <textarea className="textarea-field" rows={4} value={editScenBody} onChange={(e) => setEditScenBody(e.target.value)} />
+                        <input className="input-field" value={editScenPrompt} onChange={(e) => setEditScenPrompt(e.target.value)} />
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                           <button type="button" className="btn-primary" onClick={saveSingleScenarioEdit}>
                             <Save size={14} /> Save Scenario

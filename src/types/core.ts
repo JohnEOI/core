@@ -6,6 +6,7 @@ export type GoalPillar = 'personal' | 'financial' | 'mental' | 'social';
 export type GoalInputMode = 'research' | 'user_known';
 export type AppTab = 'today' | 'goals' | 'academics' | 'mirror';
 export type ExternalAiProvider = 'chatgpt' | 'gemini' | 'claude';
+export type FocusWindowPref = 'morning' | 'afternoon' | 'evening' | 'balanced';
 
 export interface AiMemoryProfile {
   sourceAi: ExternalAiProvider | 'other';
@@ -98,6 +99,36 @@ export interface DailyInstruction {
   script_or_checklist: string;
 }
 
+export interface QuarterlyMilestone {
+  id: string;
+  quarter: string; // e.g. "Q1 (Months 1-3)"
+  title: string;
+  target_outcome: string;
+  done: boolean;
+}
+
+export interface RepeatingDriver {
+  id: string;
+  action: string;
+  days: number[]; // 0=Sun ... 6=Sat
+  duration_mins: number;
+  two_min_fallback: string;
+  script_or_checklist?: string;
+}
+
+export interface SprintCheckpoint {
+  id: string;
+  week: number;
+  deliverable: string;
+  done: boolean;
+}
+
+export interface MonthlySprint {
+  month_label: string;
+  focus_theme: string;
+  checkpoints: SprintCheckpoint[];
+}
+
 export interface YouTubeSource {
   title: string;
   channel: string;
@@ -112,7 +143,12 @@ export interface GoalPlanPayload {
   ten_x_multiplier?: string;
   color_challenge: string;
   color_shield: string;
-  daily_instructions: DailyInstruction[];
+  // v2 Year-Long 3-Tier Roadmap
+  quarterly_milestones?: QuarterlyMilestone[];
+  repeating_drivers?: RepeatingDriver[];
+  current_month_sprint?: MonthlySprint;
+  // Backwards-compatible legacy field
+  daily_instructions?: DailyInstruction[];
   web_sources?: { title: string; url: string }[];
 }
 
@@ -121,7 +157,7 @@ export interface YearlyGoal {
   pillar: GoalPillar;
   title: string;
   targetMetric: string;
-  is10xFocus: boolean;
+  is10xFocus: boolean; // Per-goal 10X toggle!
   inputMode: GoalInputMode;
   userStrategyText: string;
   plan: GoalPlanPayload | null;
@@ -129,14 +165,15 @@ export interface YearlyGoal {
   youtubeSources: YouTubeSource[];
   status: 'active' | 'completed' | 'paused';
   currentDay: number;
+  completedDriversCount?: number;
   createdAt: string;
 }
 
 export interface TimetableSlot {
   id: string;
-  dayOfWeek: number;
-  startTime: string;
-  endTime: string;
+  dayOfWeek: number; // 0=Sun ... 6=Sat
+  startTime: string; // "08:00"
+  endTime: string;   // "10:00"
   title: string;
   courseCode: string;
   difficulty: number;
@@ -178,14 +215,16 @@ export interface AcademicItem {
 
 export interface ScheduleBlock {
   id: string;
-  start: string;
+  start: string; // "HH:MM" (can be "00:30" if past midnight before sleepTime)
   end: string;
   title: string;
   category: '10x_focus' | 'deadline' | 'reading' | 'locked_lecture' | 'maintenance';
   locked: boolean;
   done: boolean;
+  durationMins?: number;
   alarmRecommended?: boolean;
   linkedGoalId?: string;
+  dueAtIso?: string;
   twoMinFallback?: string;
 }
 
@@ -194,6 +233,13 @@ export interface RescheduleEntry {
   disruption: string;
   recoveryStrategy: string;
   rolledToTomorrow: string[];
+}
+
+export interface DailyHistoryEntry {
+  date: string; // YYYY-MM-DD
+  totalBlocks: number;
+  completedBlocks: number;
+  completionPct: number;
 }
 
 export interface UserProfileMeta {
@@ -217,12 +263,15 @@ export interface CoreAppState {
   answers: (QuizAnswer | null)[];
   inProgressQuiz: boolean;
   result: DiagnosticResult | null;
-  focusPillars: GoalPillar[];
+  focusPillars: GoalPillar[]; // Legacy compatibility; per-goal is10xFocus is primary
   goals: YearlyGoal[];
   timetable: TimetableSlot[];
   academicItems: AcademicItem[];
   todayDate: string;
   todayBlocks: ScheduleBlock[];
+  overflowBlocks: ScheduleBlock[];
+  dailyHistory: DailyHistoryEntry[];
+  preferredFocusWindow: FocusWindowPref;
   rescheduleLog: RescheduleEntry[];
   sleepTime: string;
 }
@@ -232,6 +281,20 @@ export interface SharedIntentPayload {
   mimeType?: string;
   text?: string;
   fileName?: string;
+  cacheFileName?: string;
+  fileSize?: number;
   base64?: string;
   error?: string;
+}
+
+export interface AppDraftState {
+  activeTab?: AppTab;
+  aiMemoryModalOpen?: boolean;
+  aiMemoryModalTab?: 'import' | 'edit' | 'scenarios';
+  aiMemoryPaste?: string;
+  goalDumpText?: string;
+  openGoalBridgeId?: string | null;
+  goalBridgePaste?: string;
+  organizeBridgeOpen?: boolean;
+  organizeBridgePaste?: string;
 }

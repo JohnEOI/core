@@ -1,32 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
-  Copy,
+  CheckCircle2,
   Download,
-  Loader2,
-  MessageSquare,
-  RefreshCw,
   Share2,
   ShieldAlert,
+  Sliders,
   Sparkles,
 } from 'lucide-react';
 import { AiMemoryProfile, DiagnosticResult, DiscColor, UserProfileMeta } from '../types/core';
 import {
   ARMOR_PROFILES,
+  buildRecalibratedResult,
+  CALIBRATION_TIE_BREAKERS,
   CORE_ARCHETYPES,
   DISC_COLOR_META,
-  getExternalPlaybookScripts,
 } from '../data/discProfiles';
 import { getDynamicReferralUrl, renderShareCardToCanvas } from '../lib/shareCardCanvas';
-import { apiCommunicatorReply } from '../lib/apiClient';
 import { savePngToDevice, sharePngNative } from '../lib/nativeBridge';
-import { formatAiMemoryForPrompt } from '../lib/aiBridge';
 
 interface DeepMirrorViewProps {
   result: DiagnosticResult;
   profile: UserProfileMeta;
   aiMemory: AiMemoryProfile | null;
   onConfirmFit: (fits: boolean) => void;
+  onRecalibrateResult: (updated: DiagnosticResult) => void;
   onRetakeQuiz: () => void;
   onOpenAiMemory: () => void;
   onProceedToGoals?: () => void;
@@ -38,6 +36,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
   profile,
   aiMemory,
   onConfirmFit,
+  onRecalibrateResult,
   onRetakeQuiz,
   onOpenAiMemory,
   onProceedToGoals,
@@ -46,21 +45,22 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [shareNote, setShareNote] = useState('');
   const [shareError, setShareError] = useState('');
-  const [commTarget, setCommTarget] = useState<'lecturer' | 'debtor' | 'peer' | 'client'>('lecturer');
-  const [commInput, setCommInput] = useState('');
-  const [commLoading, setCommLoading] = useState(false);
-  const [commError, setCommError] = useState('');
-  const [commOutput, setCommOutput] = useState<{
-    tactical_read: string;
-    exact_script: string;
-    do_not_do: string;
-  } | null>(null);
-  const [copiedScript, setCopiedScript] = useState(false);
+
+  // "Doesn't Fit" Recalibration Drawer State
+  const [calibOpen, setCalibOpen] = useState(result.fitConfirmed === false);
+  const [calibIssue, setCalibIssue] = useState<'armor' | 'core' | 'both'>('both');
+  const [calibMode, setCalibMode] = useState<'tiebreakers' | 'manual'>('tiebreakers');
+  const [tbCoreChoice, setTbCoreChoice] = useState<DiscColor>(result.corePrimary);
+  const [tbArmorChoice, setTbArmorChoice] = useState<DiscColor | 'ADAPTIVE'>(result.armorKey);
+
+  // Manual Color Picker State
+  const [manCore1, setManCore1] = useState<DiscColor>(result.corePrimary);
+  const [manCore2, setManCore2] = useState<DiscColor | 'NONE'>(result.coreSecondary || 'NONE');
+  const [manArmor, setManArmor] = useState<DiscColor | 'ADAPTIVE'>(result.armorKey);
+  const [calibSavedMsg, setCalibSavedMsg] = useState('');
 
   const coreProfile = CORE_ARCHETYPES[result.coreKey] || CORE_ARCHETYPES['G-B'];
   const armorProfile = ARMOR_PROFILES[result.armorKey];
-  const isEntrepreneur = profile.studentType === 'student_entrepreneur';
-  const extScripts = getExternalPlaybookScripts(result.coreLabel, armorProfile.shortLabel, isEntrepreneur);
 
   useEffect(() => {
     const draw = () => {
@@ -74,6 +74,45 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
       draw();
     }
   }, [result, profile.refCode]);
+
+  const handleClickDoesNotFit = () => {
+    onConfirmFit(false);
+    setCalibOpen(true);
+    setCalibSavedMsg('');
+    setTbCoreChoice(result.corePrimary);
+    setTbArmorChoice(result.armorKey);
+    setManCore1(result.corePrimary);
+    setManCore2(result.coreSecondary || 'NONE');
+    setManArmor(result.armorKey);
+  };
+
+  const handleApplyTieBreakers = () => {
+    const nextCorePrimary = calibIssue === 'armor' ? result.corePrimary : tbCoreChoice;
+    const nextCoreSecondary =
+      calibIssue === 'armor'
+        ? result.coreSecondary
+        : result.corePrimary !== tbCoreChoice
+          ? result.corePrimary
+          : result.coreSecondary;
+    const nextArmor = calibIssue === 'core' ? result.armorKey : tbArmorChoice;
+
+    const updated = buildRecalibratedResult(result, nextCorePrimary, nextCoreSecondary, nextArmor);
+    onRecalibrateResult(updated);
+    setCalibOpen(false);
+    setCalibSavedMsg(
+      `Profile recalibrated to ${updated.coreLabel} Core + ${updated.armorLabel} Armor (${updated.maskSplitPct}% Split).`
+    );
+  };
+
+  const handleApplyManualPick = () => {
+    const sec = manCore2 === 'NONE' || manCore2 === manCore1 ? null : manCore2;
+    const updated = buildRecalibratedResult(result, manCore1, sec, manArmor);
+    onRecalibrateResult(updated);
+    setCalibOpen(false);
+    setCalibSavedMsg(
+      `Profile locked to ${updated.coreLabel} Core + ${updated.armorLabel} Armor (${updated.maskSplitPct}% Split).`
+    );
+  };
 
   const handleDownloadCard = async () => {
     if (!canvasRef.current) return;
@@ -112,77 +151,49 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
     }
   };
 
-  const handleGenerateCommunicator = async () => {
-    const clean = commInput.trim();
-    if (!clean) return;
-    setCommLoading(true);
-    setCommError('');
-    try {
-      const res = await apiCommunicatorReply({
-        target_type: commTarget,
-        situation: clean,
-        core_colors: result.coreLabel,
-        armor_type: armorProfile.shortLabel,
-        is_student_entrepreneur: isEntrepreneur,
-        ai_memory_context: formatAiMemoryForPrompt(aiMemory),
-      });
-      setCommOutput(res);
-    } catch (err: any) {
-      setCommError(err?.message || 'Could not reach the Core backend. Turn on internet and retry.');
-    } finally {
-      setCommLoading(false);
-    }
-  };
-
-  const copyText = async (txt: string) => {
-    try {
-      await navigator.clipboard?.writeText(txt);
-      setCopiedScript(true);
-      setTimeout(() => setCopiedScript(false), 1600);
-    } catch {}
-  };
-
   return (
     <div className="anim-enter">
       {isOnboardingPreview && onProceedToGoals && (
         <div className="surface-card lime-glow" style={{ marginBottom: '1.25rem' }}>
           <span className="kicker">
-            <Sparkles size={12} /> Mirror Unlocked — Ready For Your 4 Yearly Pillars
+            <Sparkles size={12} /> Mirror Unlocked — Ready For Your Yearly Goals
           </span>
           <h2 style={{ marginBottom: '0.4rem' }}>
             Now let&apos;s turn your <em>{coreProfile.name}</em> wiring into a 10X year.
           </h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1rem' }}>
-            Review your Deep Mirror below, save your Share Card, then step into your 4 Yearly Goal Pillars (Personal, Financial, Mental, Social) and Academic Timetable.
+            Confirm or calibrate your Core below, save your Share Card, then drop all your yearly goals in one place.
           </p>
           <button type="button" className="btn-primary" onClick={onProceedToGoals} style={{ width: '100%' }}>
-            Set My 4 Yearly Goal Pillars & Timetable
+            Set My Yearly Goals & Timetable
           </button>
         </div>
       )}
 
-      {/* AI Memory Context Status Bar */}
+      {/* AI Memory Status */}
       <div className="surface-card" style={{ borderColor: aiMemory ? 'var(--border-forest)' : 'var(--border-subtle)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.65rem' }}>
           <div style={{ flex: '1 1 220px' }}>
             <span className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--accent-lime)', display: 'block', marginBottom: '0.2rem' }}>
-              {aiMemory ? `PERSONAL AI MEMORY ACTIVE (${aiMemory.sourceAi.toUpperCase()})` : 'PERSONAL AI MEMORY NOT CONNECTED'}
+              {aiMemory
+                ? `PERSONAL AI MEMORY ACTIVE ${aiMemory.academicLevel ? `• ${aiMemory.academicLevel.toUpperCase()}` : ''}`
+                : 'PERSONAL AI MEMORY NOT CONNECTED'}
             </span>
             <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
               {aiMemory
                 ? aiMemory.summary
-                : 'Import your ChatGPT, Gemini, or Claude memory so Core calibrates your scripts, rescheduler, and 10X plans to your exact courses & hustles.'}
+                : 'Connect your ChatGPT, Gemini, or Claude memory so Core personalizes your scenarios and yearly roadmaps.'}
             </p>
           </div>
           <button type="button" className="btn-secondary" onClick={onOpenAiMemory}>
-            <Sparkles size={14} /> {aiMemory ? 'Update Memory' : 'Connect My AI'}
+            <Sparkles size={14} /> {aiMemory ? 'Edit Memory' : 'Connect My AI'}
           </button>
         </div>
       </div>
 
       {/* Card 1: True Baseline (Core) */}
       <div className="surface-card accent-border">
-        <span className="kicker">1. Who You Are When Nobody Is Trying To Play You (True Core)</span>
+        <span className="kicker">1. Who You Are When Pressure Is Off (True Core)</span>
         <h2 style={{ marginBottom: '0.45rem' }}>{coreProfile.name}</h2>
         <p className="font-mono" style={{ fontSize: '0.78rem', color: 'var(--accent-lime)', marginBottom: '0.75rem' }}>
           {result.coreIsSingle ? 'SINGLE DOMINANT BASELINE' : 'ORDERED 2-COLOR CORE BLEND'} • {coreProfile.tagline}
@@ -192,7 +203,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
 
       {/* Card 2: Survival Shield */}
       <div className="surface-card">
-        <span className="kicker subtle">2. Who Campus & Hustle Forced You To Become (Survival Armor)</span>
+        <span className="kicker subtle">2. Who Campus & Pressure Forced You To Become (Survival Armor)</span>
         <h3 style={{ marginBottom: '0.5rem' }}>{armorProfile.name}</h3>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', marginBottom: '0.75rem' }}>
           {armorProfile.description}
@@ -205,7 +216,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
         </div>
       </div>
 
-      {/* Card 3: Mask Split % & Bars */}
+      {/* Card 3: Mask Split % + Bars + Working Recalibration Drawer */}
       <div className="surface-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.6rem' }}>
           <span className="kicker" style={{ marginBottom: 0 }}>
@@ -222,7 +233,7 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
         </h3>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1.15rem' }}>
           {result.maskSplitPct >= 30
-            ? `You spend your day wearing ${armorProfile.shortLabel} outside while your natural baseline runs on ${result.coreLabel}. That gap is why you can win an argument at 2 PM and still lie on your bed at 10 PM feeling drained.`
+            ? `You spend your day wearing ${armorProfile.shortLabel} outside while your natural baseline runs on ${result.coreLabel}. That gap is why you can win a clash at 2 PM and still lie on your bed at 10 PM feeling drained.`
             : `Your defensive habits stay closely aligned with your ${result.coreLabel} wiring. Protect your bandwidth on Red-Eye stressed days so your shield does not over-fire.`}
         </p>
 
@@ -269,30 +280,226 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
           ))}
         </div>
 
+        {/* Confirm / Doesn't Fit Action Bar */}
         <div className="inset-panel" style={{ marginTop: '1.15rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.65rem' }}>
           <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
             Does this mirror clock your real behavior?
           </span>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button
               type="button"
               className={result.fitConfirmed === true ? 'btn-primary' : 'btn-ghost'}
-              onClick={() => onConfirmFit(true)}
+              onClick={() => {
+                onConfirmFit(true);
+                setCalibOpen(false);
+                setCalibSavedMsg('Locked in! Core will calibrate all yearly roadmaps to this profile.');
+              }}
             >
               <Check size={14} /> Accurate
             </button>
             <button
               type="button"
-              className={result.fitConfirmed === false ? 'btn-danger' : 'btn-ghost'}
-              onClick={() => onConfirmFit(false)}
+              className={calibOpen || result.fitConfirmed === false ? 'btn-danger' : 'btn-ghost'}
+              onClick={handleClickDoesNotFit}
             >
-              Doesn&apos;t fit
+              <Sliders size={14} /> Doesn&apos;t fit — Recalibrate
             </button>
           </div>
         </div>
+
+        {calibSavedMsg && (
+          <div className="inset-panel anim-enter" style={{ marginTop: '0.75rem', borderColor: 'var(--accent-lime)', color: 'var(--accent-lime)', fontSize: '0.84rem' }}>
+            <CheckCircle2 size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+            {calibSavedMsg}
+          </div>
+        )}
+
+        {/* WORKING RECALIBRATION DRAWER (BOTH 2 TIE-BREAKERS + MANUAL COLOR PICKER) */}
+        {calibOpen && (
+          <div className="inset-panel anim-enter" style={{ marginTop: '0.9rem', borderColor: 'var(--warn-amber)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+              <span className="font-mono" style={{ fontSize: '0.74rem', color: 'var(--warn-amber)' }}>
+                RECALIBRATE YOUR CORE & ARMOR
+              </span>
+              <div style={{ display: 'flex', gap: '0.4rem' }}>
+                <button
+                  type="button"
+                  className={calibMode === 'tiebreakers' ? 'btn-primary' : 'btn-ghost'}
+                  onClick={() => setCalibMode('tiebreakers')}
+                  style={{ minHeight: 34, padding: '0.25rem 0.65rem', fontSize: '0.76rem' }}
+                >
+                  2 Tie-Breakers
+                </button>
+                <button
+                  type="button"
+                  className={calibMode === 'manual' ? 'btn-primary' : 'btn-ghost'}
+                  onClick={() => setCalibMode('manual')}
+                  style={{ minHeight: 34, padding: '0.25rem 0.65rem', fontSize: '0.76rem' }}
+                >
+                  Pick Manually
+                </button>
+              </div>
+            </div>
+
+            {calibMode === 'tiebreakers' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                <div>
+                  <span className="field-label">What felt off?</span>
+                  <div className="grid-3">
+                    {(
+                      [
+                        ['core', 'My True Core'],
+                        ['armor', 'My Survival Armor'],
+                        ['both', 'Both Missed'],
+                      ] as const
+                    ).map(([val, lbl]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={`tile-btn ${calibIssue === val ? 'selected' : ''}`}
+                        onClick={() => setCalibIssue(val)}
+                        style={{ padding: '0.6rem 0.75rem' }}
+                      >
+                        <strong style={{ fontSize: '0.84rem' }}>{lbl}</strong>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {(calibIssue === 'core' || calibIssue === 'both') && (
+                  <div>
+                    <span className="field-label">{CALIBRATION_TIE_BREAKERS[0].title}</span>
+                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.45rem' }}>
+                      {CALIBRATION_TIE_BREAKERS[0].prompt}
+                    </p>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                      {CALIBRATION_TIE_BREAKERS[0].options.map((opt) => (
+                        <button
+                          key={opt.color}
+                          type="button"
+                          className={`tile-btn ${tbCoreChoice === opt.color ? 'selected' : ''}`}
+                          onClick={() => setTbCoreChoice(opt.color)}
+                          style={{ padding: '0.6rem 0.8rem' }}
+                        >
+                          <strong style={{ fontSize: '0.84rem' }}>
+                            {DISC_COLOR_META[opt.color].name}: {opt.label}
+                          </strong>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(calibIssue === 'armor' || calibIssue === 'both') && (
+                  <div>
+                    <span className="field-label">{CALIBRATION_TIE_BREAKERS[1].title}</span>
+                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.45rem' }}>
+                      {CALIBRATION_TIE_BREAKERS[1].prompt}
+                    </p>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                      {CALIBRATION_TIE_BREAKERS[1].options.map((opt) => (
+                        <button
+                          key={opt.color}
+                          type="button"
+                          className={`tile-btn ${tbArmorChoice === opt.color ? 'selected' : ''}`}
+                          onClick={() => setTbArmorChoice(opt.color)}
+                          style={{ padding: '0.6rem 0.8rem' }}
+                        >
+                          <strong style={{ fontSize: '0.84rem' }}>{opt.label}</strong>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button type="button" className="btn-primary" onClick={handleApplyTieBreakers} style={{ flex: 1 }}>
+                    Update My Profile From Tie-Breakers
+                  </button>
+                  <button type="button" className="btn-ghost" onClick={() => setCalibOpen(false)}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                <div>
+                  <span className="field-label">1. Primary True Core Color (Unwatched Baseline)</span>
+                  <div className="grid-2">
+                    {(['R', 'Y', 'G', 'B'] as DiscColor[]).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        className={`tile-btn ${manCore1 === c ? 'selected' : ''}`}
+                        onClick={() => setManCore1(c)}
+                        style={{ padding: '0.65rem 0.8rem' }}
+                      >
+                        <strong style={{ color: DISC_COLOR_META[c].hex }}>{DISC_COLOR_META[c].name}</strong>
+                        <span>{DISC_COLOR_META[c].shortDesc}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="field-label">2. Secondary Core Color (Optional Blend)</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                    <button
+                      type="button"
+                      className={manCore2 === 'NONE' ? 'btn-primary' : 'btn-ghost'}
+                      onClick={() => setManCore2('NONE')}
+                      style={{ minHeight: 36, fontSize: '0.8rem' }}
+                    >
+                      Pure Single Color
+                    </button>
+                    {(['R', 'Y', 'G', 'B'] as DiscColor[])
+                      .filter((c) => c !== manCore1)
+                      .map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          className={manCore2 === c ? 'btn-primary' : 'btn-ghost'}
+                          onClick={() => setManCore2(c)}
+                          style={{ minHeight: 36, fontSize: '0.8rem' }}
+                        >
+                          + {DISC_COLOR_META[c].name}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="field-label">3. Survival Armor (1 Color or Adaptive Chameleon)</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                    {(['R', 'Y', 'G', 'B', 'ADAPTIVE'] as const).map((a) => (
+                      <button
+                        key={a}
+                        type="button"
+                        className={manArmor === a ? 'btn-primary' : 'btn-ghost'}
+                        onClick={() => setManArmor(a)}
+                        style={{ minHeight: 36, fontSize: '0.8rem' }}
+                      >
+                        {a === 'ADAPTIVE' ? 'Adaptive (Chameleon)' : ARMOR_PROFILES[a].shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button type="button" className="btn-primary" onClick={handleApplyManualPick} style={{ flex: 1 }}>
+                    Lock In Manual Profile
+                  </button>
+                  <button type="button" className="btn-ghost" onClick={() => setCalibOpen(false)}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Card 4: Behind Closed Doors */}
+      {/* Card 4: Behind Closed Doors (Solo Self-Sabotage Audit) */}
       <div className="surface-card accent-border">
         <span className="kicker warn">
           <ShieldAlert size={12} /> 4. Behind Closed Doors (Solo Self-Sabotage Audit)
@@ -316,103 +523,6 @@ export const DeepMirrorView: React.FC<DeepMirrorViewProps> = ({
               <p style={{ fontSize: '0.88rem', color: 'var(--text-primary)' }}>{rule}</p>
             </div>
           ))}
-        </div>
-      </div>
-
-      {/* Card 5: External Survival Playbook + Live Communicator */}
-      <div className="surface-card">
-        <span className="kicker subtle">
-          <MessageSquare size={12} /> 5. External Survival Playbook & Live Communicator
-        </span>
-        <h3 style={{ marginBottom: '0.8rem' }}>Handling Lecturers, Debtors & Difficult People Without Losing Peace</h3>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.2rem' }}>
-          {extScripts.map((item, idx) => (
-            <div key={idx} className="inset-panel">
-              <strong style={{ fontSize: '0.88rem', color: 'var(--accent-lime)', display: 'block', marginBottom: '0.25rem' }}>
-                {item.title}
-              </strong>
-              <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>{item.guidance}</p>
-              <div className="script-quote">{item.script}</div>
-            </div>
-          ))}
-        </div>
-
-        <div className="inset-panel" style={{ borderColor: 'var(--border-forest)' }}>
-          <span className="field-label">Live Communicator — Generate an exact reply for a messy situation right now</span>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', margin: '0.6rem 0 0.75rem' }}>
-            {(
-              [
-                ['lecturer', 'Lecturer / Supervisor'],
-                ['debtor', 'Debtor / Unpaid Cash'],
-                ['peer', 'Lazy Group Mate'],
-                ['client', 'Difficult Client'],
-              ] as const
-            ).map(([val, lbl]) => (
-              <button
-                key={val}
-                type="button"
-                className="btn-ghost"
-                onClick={() => setCommTarget(val)}
-                style={{
-                  borderColor: commTarget === val ? 'var(--accent-lime)' : undefined,
-                  color: commTarget === val ? 'var(--accent-lime)' : undefined,
-                  background: commTarget === val ? 'var(--accent-lime-soft)' : undefined,
-                }}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
-
-          <textarea
-            className="textarea-field"
-            rows={2}
-            maxLength={360}
-            value={commInput}
-            onChange={(e) => setCommInput(e.target.value)}
-            placeholder="Describe what happened in one line (e.g., Course mate owing ₦10k just posted shawarma on status)..."
-          />
-
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={handleGenerateCommunicator}
-            disabled={commLoading || !commInput.trim()}
-            style={{ marginTop: '0.65rem' }}
-          >
-            {commLoading ? (
-              <>
-                <Loader2 size={16} /> Crafting Tactical Reply...
-              </>
-            ) : (
-              'Generate Exact Move'
-            )}
-          </button>
-
-          {commError && (
-            <div className="error-banner">
-              <span>{commError}</span>
-              <button type="button" className="btn-ghost" onClick={handleGenerateCommunicator} style={{ alignSelf: 'flex-start' }}>
-                <RefreshCw size={13} /> Retry
-              </button>
-            </div>
-          )}
-
-          {commOutput && (
-            <div className="anim-enter" style={{ marginTop: '0.9rem' }}>
-              <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', marginBottom: '0.45rem' }}>
-                <strong style={{ color: 'var(--accent-lime)' }}>Tactical Read:</strong> {commOutput.tactical_read}
-              </p>
-              <div className="script-quote">{commOutput.exact_script}</div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.55rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                <span style={{ fontSize: '0.78rem', color: 'var(--warn-amber)' }}>Avoid: {commOutput.do_not_do}</span>
-                <button type="button" className="btn-ghost" onClick={() => copyText(commOutput.exact_script)}>
-                  <Copy size={13} /> {copiedScript ? 'Copied' : 'Copy Script'}
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       </div>
 

@@ -1,4 +1,5 @@
 import {
+  GoalInputMode,
   GoalPillar,
   GoalPlanPayload,
   PersonalizedScenarioPatch,
@@ -11,6 +12,37 @@ const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').
 
 export function getApiBaseUrl(): string {
   return API_BASE;
+}
+
+/**
+ * Silently pings /api/health on app launch so Render's free tier begins waking up
+ * in the background before the user triggers voice transcription or course-rep parsing.
+ */
+export function warmupBackendSilently(): void {
+  try {
+    fetch(`${API_BASE}/api/health`, { method: 'GET' }).catch(() => {});
+  } catch {}
+}
+
+async function fetchWithColdStartRetry(url: string, init: RequestInit): Promise<Response> {
+  try {
+    const resp = await fetch(url, init);
+    if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
+      await new Promise((r) => setTimeout(r, 3500));
+      return await fetch(url, init);
+    }
+    return resp;
+  } catch (err) {
+    // Auto-retry once in case Render was mid-spinup
+    await new Promise((r) => setTimeout(r, 3000));
+    try {
+      return await fetch(url, init);
+    } catch {
+      throw new Error(
+        'Could not reach Core server (it may be offline or waking up from Render sleep — wait 30 seconds and retry, or use "My Own AI").'
+      );
+    }
+  }
 }
 
 async function parseJsonOrThrow(resp: Response) {
@@ -29,6 +61,7 @@ async function parseJsonOrThrow(resp: Response) {
 
 export async function apiCheckHealth(): Promise<{
   status: string;
+  version?: string;
   gemini_configured: boolean;
   youtube_configured: boolean;
   search_grounding_enabled?: boolean;
@@ -43,7 +76,7 @@ export async function apiPersonalizeScenarios(params: {
   academic_level?: string;
   university_and_dept?: string;
 }): Promise<{ custom_scenarios: PersonalizedScenarioPatch[] }> {
-  const resp = await fetch(`${API_BASE}/api/diagnostic/personalize-scenarios`, {
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/diagnostic/personalize-scenarios`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -57,7 +90,7 @@ export async function apiScoreWriteIn(params: {
   user_response: string;
   ai_memory_context?: string;
 }) {
-  const resp = await fetch(`${API_BASE}/api/diagnostic/score-writein`, {
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/diagnostic/score-writein`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -65,38 +98,34 @@ export async function apiScoreWriteIn(params: {
   return parseJsonOrThrow(resp);
 }
 
-export async function apiCommunicatorReply(params: {
-  target_type: 'lecturer' | 'debtor' | 'peer' | 'client';
-  situation: string;
-  core_colors: string;
-  armor_type: string;
+export async function apiTranscribeVoiceOnly(audioBlob: Blob): Promise<{ transcript: string }> {
+  const form = new FormData();
+  form.append('audio', audioBlob, 'voice-note.webm');
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/voice/transcribe`, {
+    method: 'POST',
+    body: form,
+  });
+  return parseJsonOrThrow(resp);
+}
+
+export async function apiOrganizeGoalsDump(params: {
+  raw_text: string;
   is_student_entrepreneur: boolean;
   ai_memory_context?: string;
-}): Promise<{ tactical_read: string; exact_script: string; do_not_do: string }> {
-  const resp = await fetch(`${API_BASE}/api/communicator/reply`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  return parseJsonOrThrow(resp);
-}
-
-export async function apiParseVoiceGoals(audioBlob: Blob, isStudentEntrepreneur: boolean): Promise<{
-  transcript: string;
+}): Promise<{
   goals: {
     pillar: GoalPillar;
     title: string;
     target_metric: string;
-    input_mode: 'research' | 'user_known';
+    is_10x_focus: boolean;
+    input_mode: GoalInputMode;
     user_strategy_text: string;
   }[];
 }> {
-  const form = new FormData();
-  form.append('audio', audioBlob, 'voice-note.webm');
-  form.append('is_student_entrepreneur', String(isStudentEntrepreneur));
-  const resp = await fetch(`${API_BASE}/api/voice/parse-goals`, {
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/goals/organize-dump`, {
     method: 'POST',
-    body: form,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
   });
   return parseJsonOrThrow(resp);
 }
@@ -112,7 +141,7 @@ export async function apiResearchGoal10X(params: {
   daily_free_hours: number;
   ai_memory_context?: string;
 }): Promise<{ plan: GoalPlanPayload; youtube_sources: YouTubeSource[]; cached: boolean }> {
-  const resp = await fetch(`${API_BASE}/api/goals/research-10x`, {
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/goals/research-10x`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -130,10 +159,38 @@ export async function apiAmplifyGoal10X(params: {
   is_student_entrepreneur: boolean;
   ai_memory_context?: string;
 }): Promise<{ plan: GoalPlanPayload; youtube_sources: YouTubeSource[] }> {
-  const resp = await fetch(`${API_BASE}/api/goals/amplify-10x`, {
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/goals/amplify-10x`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
+  });
+  return parseJsonOrThrow(resp);
+}
+
+export async function apiScanTimetableFile(params: {
+  file?: File | null;
+  levelAndCoursesFilter: string;
+  textFallback?: string;
+}): Promise<{
+  notes?: string;
+  slots: {
+    day_of_week: number;
+    start_time: string;
+    end_time: string;
+    course_code: string;
+    title: string;
+    difficulty: number;
+  }[];
+}> {
+  const form = new FormData();
+  form.append('level_and_courses_filter', params.levelAndCoursesFilter);
+  form.append('text_fallback', params.textFallback || '');
+  if (params.file) {
+    form.append('file', params.file, params.file.name || 'timetable.jpg');
+  }
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/ingest/timetable`, {
+    method: 'POST',
+    body: form,
   });
   return parseJsonOrThrow(resp);
 }
@@ -144,12 +201,21 @@ export async function apiIngestCourseRep(params: {
   image_mime_type?: string;
   timetable: TimetableSlot[];
 }) {
-  const resp = await fetch(`${API_BASE}/api/ingest/course-rep`, {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const local_date_str = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const local_day_name = now.toLocaleDateString('en-US', { weekday: 'long' });
+  const timezone_name =
+    Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Lagos';
+
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/ingest/course-rep`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       ...params,
-      current_date_iso: new Date().toISOString(),
+      local_date_str,
+      local_day_name,
+      timezone_name,
     }),
   });
   return parseJsonOrThrow(resp);
@@ -160,7 +226,7 @@ export async function apiIngestLecturePdf(file: File, courseCode: string, examDa
   form.append('pdf_file', file);
   form.append('course_code', courseCode);
   form.append('exam_date', examDate);
-  const resp = await fetch(`${API_BASE}/api/ingest/pdf`, {
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/ingest/pdf`, {
     method: 'POST',
     body: form,
   });
@@ -172,7 +238,7 @@ export async function apiGenerateStudyQuiz(params: {
   chunk_title: string;
   chunk_text: string;
 }) {
-  const resp = await fetch(`${API_BASE}/api/study/generate-quiz`, {
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/study/generate-quiz`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -187,7 +253,7 @@ export async function apiGradeStudyQuiz(params: {
   questions: any[];
   user_answers: any[];
 }) {
-  const resp = await fetch(`${API_BASE}/api/study/grade-answer`, {
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/study/grade-answer`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -223,7 +289,7 @@ export async function apiRescheduleDay(params: {
   if (params.audioBlob) {
     form.append('audio', params.audioBlob, 'disruption.webm');
   }
-  const resp = await fetch(`${API_BASE}/api/schedule/reschedule`, {
+  const resp = await fetchWithColdStartRetry(`${API_BASE}/api/schedule/reschedule`, {
     method: 'POST',
     body: form,
   });

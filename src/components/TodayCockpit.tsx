@@ -1,20 +1,28 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlarmClock,
   AlertTriangle,
+  Bell,
   CalendarPlus,
   Check,
+  Clock,
+  Flame,
   Loader2,
   Lock,
   Mic,
   RefreshCw,
+  Save,
+  Settings,
   Square,
+  Trash2,
   Zap,
 } from 'lucide-react';
 import {
   AcademicItem,
   AiMemoryProfile,
+  DailyHistoryEntry,
   DiagnosticResult,
+  FocusWindowPref,
   RescheduleEntry,
   ScheduleBlock,
   TimetableSlot,
@@ -22,7 +30,19 @@ import {
 import { apiRescheduleDay } from '../lib/apiClient';
 import { formatAiMemoryForPrompt } from '../lib/aiBridge';
 import {
+  blockDurationMins,
+  calculateStreakDays,
+  hasOverlapWithAny,
+  sortBlocksChronologically,
+  studyMinsToTime,
+  timeToStudyMins,
+} from '../lib/scheduleEngine';
+import {
   addCalendarEventNativeOrIcs,
+  checkExactAlarmPermission,
+  isNativeAndroid,
+  openAndroidExactAlarmSettings,
+  scheduleBlockNotificationSafe,
   scheduleNativeAlarm,
   triggerLightHaptic,
   VoiceNoteRecorder,
@@ -30,29 +50,45 @@ import {
 
 interface TodayCockpitProps {
   blocks: ScheduleBlock[];
+  overflowBlocks: ScheduleBlock[];
+  dailyHistory: DailyHistoryEntry[];
   timetable: TimetableSlot[];
   academicItems: AcademicItem[];
   result: DiagnosticResult;
   aiMemory: AiMemoryProfile | null;
   sleepTime: string;
+  preferredFocusWindow: FocusWindowPref;
   rescheduleLog: RescheduleEntry[];
   onToggleBlockDone: (blockId: string) => void;
   onUpdateSchedule: (blocks: ScheduleBlock[], logEntry?: RescheduleEntry) => void;
+  onEditBlockTime: (blockId: string, newStart: string, newDurationMins: number) => void;
+  onDeleteBlock: (blockId: string) => void;
+  onMoveOverflowToToday: (blockId: string) => void;
+  onDismissOverflow: (blockId: string) => void;
   onRebuildFromTimetable: () => void;
   onChangeSleepTime: (hhmm: string) => void;
+  onChangePreferredWindow: (pref: FocusWindowPref) => void;
 }
 
 export const TodayCockpit: React.FC<TodayCockpitProps> = ({
   blocks,
+  overflowBlocks,
+  dailyHistory,
   academicItems,
   result,
   aiMemory,
   sleepTime,
+  preferredFocusWindow,
   rescheduleLog,
   onToggleBlockDone,
   onUpdateSchedule,
+  onEditBlockTime,
+  onDeleteBlock,
+  onMoveOverflowToToday,
+  onDismissOverflow,
   onRebuildFromTimetable,
   onChangeSleepTime,
+  onChangePreferredWindow,
 }) => {
   const [disruptionOpen, setDisruptionOpen] = useState(false);
   const [disruptionText, setDisruptionText] = useState('');
@@ -63,10 +99,30 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
   const [toastMsg, setToastMsg] = useState('');
   const [flashedId, setFlashedId] = useState<string | null>(null);
   const [minModeIds, setMinModeIds] = useState<Record<string, boolean>>({});
+  const [exactAlarmAllowed, setExactAlarmAllowed] = useState(true);
+
+  // 1-Tap Inline Block Time Editor
+  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
+  const [editStart, setEditStart] = useState('17:00');
+  const [editDur, setEditDur] = useState(40);
+  const [timeCollisionWarn, setTimeCollisionWarn] = useState('');
+
   const recorderRef = useRef<VoiceNoteRecorder | null>(null);
+
+  useEffect(() => {
+    if (isNativeAndroid()) {
+      checkExactAlarmPermission().then(setExactAlarmAllowed).catch(() => {});
+    }
+  }, []);
 
   const completedCount = blocks.filter((b) => b.done).length;
   const completionPct = blocks.length > 0 ? Math.round((completedCount / blocks.length) * 100) : 0;
+  const streakDays = calculateStreakDays(dailyHistory, blocks);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 3800);
+  };
 
   const handleToggleDone = async (block: ScheduleBlock) => {
     await triggerLightHaptic();
@@ -77,14 +133,54 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
     onToggleBlockDone(block.id);
   };
 
+  const startInlineTimeEdit = (block: ScheduleBlock) => {
+    setEditingBlockId(block.id);
+    setEditStart(block.start);
+    setEditDur(blockDurationMins(block));
+    setTimeCollisionWarn('');
+  };
+
+  const handleSaveInlineTime = (block: ScheduleBlock) => {
+    const startMin = timeToStudyMins(editStart, true);
+    const endMin = startMin + Math.max(15, Math.min(180, editDur));
+    const lockedBlocks = blocks.filter((b) => b.locked);
+    if (hasOverlapWithAny(startMin, endMin, lockedBlocks, block.id)) {
+      setTimeCollisionWarn('That time collides with a locked lecture! Pick an open slot.');
+      return;
+    }
+    onEditBlockTime(block.id, editStart, editDur);
+    setEditingBlockId(null);
+    setTimeCollisionWarn('');
+    showToast(`Moved block to ${editStart}–${studyMinsToTime(endMin)}.`);
+  };
+
+  const handleNotifyBlock = async (block: ScheduleBlock) => {
+    try {
+      const [hStr, mStr] = (block.start || '09:00').split(':');
+      const target = new Date();
+      target.setHours(Number(hStr) || 9, Number(mStr) || 0, 0, 0);
+      if (target.getTime() <= Date.now()) {
+        target.setTime(Date.now() + 60_000);
+      }
+      const msg = await scheduleBlockNotificationSafe(
+        Math.floor(Math.random() * 900000) + 1000,
+        `Core Block: ${block.start}`,
+        block.title,
+        target
+      );
+      showToast(msg);
+    } catch (err: any) {
+      setRescheduleError(err?.message || 'Could not schedule reminder.');
+    }
+  };
+
   const handleSetBlockAlarm = async (block: ScheduleBlock) => {
     try {
       const [hStr, mStr] = (block.start || '08:00').split(':');
       const msg = await scheduleNativeAlarm(Number(hStr) || 8, Number(mStr) || 0, block.title);
-      setToastMsg(msg);
-      setTimeout(() => setToastMsg(''), 3500);
+      showToast(msg);
     } catch (err: any) {
-      setRescheduleError(err?.message || 'Could not set alarm.');
+      setRescheduleError(err?.message || 'Could not open Clock Alarm.');
     }
   };
 
@@ -97,10 +193,9 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
         title: block.title,
         description: `Core Student OS (${block.category})`,
         startDate,
-        durationMins: 45,
+        durationMins: blockDurationMins(block),
       });
-      setToastMsg(msg);
-      setTimeout(() => setToastMsg(''), 3500);
+      showToast(msg);
     } catch (err: any) {
       setRescheduleError(err?.message || 'Could not sync calendar.');
     }
@@ -123,7 +218,7 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
     try {
       const blob = await recorderRef.current!.stop();
       setAudioBlob(blob);
-      setToastMsg('Voice note captured! Tap Recalculate Remaining Hours below.');
+      showToast('Voice note captured! Tap Recalculate Remaining Hours below.');
     } catch (err: any) {
       setRescheduleError(err?.message || 'Failed to save audio.');
     }
@@ -160,11 +255,11 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
         rolledToTomorrow: res.rolled_to_tomorrow || [],
       };
 
-      onUpdateSchedule(res.updated_blocks || blocks, entry);
+      onUpdateSchedule(sortBlocksChronologically(res.updated_blocks || blocks), entry);
       setDisruptionText('');
       setAudioBlob(null);
       setDisruptionOpen(false);
-      setToastMsg('Day recalculated cleanly. Critical deadlines and 10X priorities protected.');
+      showToast('Day recalculated cleanly without overlapping blocks.');
     } catch (err: any) {
       setRescheduleError(err?.message || 'Rescheduler could not reach backend server.');
     } finally {
@@ -174,69 +269,111 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
 
   return (
     <div className="anim-enter">
-      <div className="surface-card accent-border">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.75rem' }}>
-          <div>
-            <span className="kicker">
-              <Zap size={12} /> Today&apos;s Execution Timeline
+      {/* Android 14+ Exact Alarm Permission Helper */}
+      {isNativeAndroid() && !exactAlarmAllowed && (
+        <div className="surface-card" style={{ borderColor: 'var(--warn-amber)', padding: '0.9rem 1.1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem' }}>
+            <span style={{ fontSize: '0.82rem', color: 'var(--warn-amber)' }}>
+              Android 14+ paused exact-minute reminders for new apps.
             </span>
-            <h2>
-              {completedCount} of {blocks.length} blocks finished <em>({completionPct}%)</em>
-            </h2>
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button
               type="button"
               className="btn-secondary"
-              onClick={() => setDisruptionOpen((v) => !v)}
-              style={{ borderColor: 'var(--warn-amber)', color: 'var(--warn-amber)' }}
+              onClick={async () => {
+                await openAndroidExactAlarmSettings();
+                setTimeout(() => checkExactAlarmPermission().then(setExactAlarmAllowed), 1500);
+              }}
+              style={{ minHeight: 34, fontSize: '0.76rem' }}
             >
-              <AlertTriangle size={15} /> Something Came Up
+              <Settings size={13} /> Allow Exact Alarms
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Header Telemetry & Prominent "Something Came Up" Trigger */}
+      <div className="surface-card accent-border">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.75rem' }}>
+          <div>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.45rem' }}>
+              <span className="kicker" style={{ marginBottom: 0 }}>
+                <Zap size={12} /> Today&apos;s Conflict-Free Timeline
+              </span>
+              <span className="font-mono" style={{ fontSize: '0.74rem', color: 'var(--accent-lime)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <Flame size={13} /> {streakDays}d Streak
+              </span>
+            </div>
+            <h2>
+              {completedCount} of {blocks.length} blocks done <em>({completionPct}%)</em>
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setDisruptionOpen((v) => !v)}
+            style={{ borderColor: 'var(--warn-amber)', color: 'var(--warn-amber)' }}
+          >
+            <AlertTriangle size={15} /> Something Came Up
+          </button>
+        </div>
+
+        <div className="progress-track" style={{ marginTop: '0.85rem', marginBottom: '0.75rem' }}>
+          <div className="progress-fill" style={{ width: `${Math.max(4, completionPct)}%` }} />
+        </div>
+
+        {/* Preferred Focus Window + Sleep Cutoff + Rebuild */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.55rem' }}>
+          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>Auto-slot window:</span>
+            {(['morning', 'afternoon', 'evening', 'balanced'] as FocusWindowPref[]).map((w) => (
+              <button
+                key={w}
+                type="button"
+                className={preferredFocusWindow === w ? 'btn-primary' : 'btn-ghost'}
+                onClick={() => onChangePreferredWindow(w)}
+                style={{ minHeight: 30, padding: '0.15rem 0.55rem', fontSize: '0.72rem', textTransform: 'capitalize' }}
+              >
+                {w}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+              Sleep:
+              <input
+                type="time"
+                value={sleepTime}
+                onChange={(e) => onChangeSleepTime(e.target.value)}
+                className="input-field"
+                style={{ width: 'auto', minHeight: 32, padding: '0.2rem 0.45rem', fontSize: '0.76rem' }}
+              />
+            </label>
+            <button type="button" className="btn-ghost" onClick={onRebuildFromTimetable} style={{ minHeight: 32, fontSize: '0.74rem' }}>
+              <RefreshCw size={12} /> Auto-Build Today
             </button>
           </div>
         </div>
 
-        <div className="progress-track" style={{ marginTop: '0.9rem', marginBottom: '0.6rem' }}>
-          <div className="progress-fill" style={{ width: `${Math.max(5, completionPct)}%` }} />
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-          <button type="button" className="btn-ghost" onClick={onRebuildFromTimetable}>
-            <RefreshCw size={13} /> Sync Today&apos;s Lectures & 10X Tasks
-          </button>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-            Sleep cutoff:
-            <input
-              type="time"
-              value={sleepTime}
-              onChange={(e) => onChangeSleepTime(e.target.value)}
-              className="input-field"
-              style={{ width: 'auto', minHeight: 34, padding: '0.25rem 0.5rem', fontSize: '0.78rem' }}
-            />
-          </label>
-        </div>
-
+        {/* Dynamic "Something Came Up" Rescheduler Drawer */}
         {disruptionOpen && (
           <div className="inset-panel anim-enter" style={{ marginTop: '1rem', borderColor: 'var(--warn-amber)' }}>
             <span className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--warn-amber)', display: 'block', marginBottom: '0.35rem' }}>
               DYNAMIC RESCHEDULER — PROTECT YOUR DAY WITHOUT GUILT
             </span>
             <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginBottom: '0.65rem' }}>
-              Speak or type what disrupted your schedule (e.g., &ldquo;MEE 314 lecturer extended class till 4 PM and NEPA took light&rdquo;). Core protects imminent deadlines + your 10X focus and rolls low-priority items cleanly to tomorrow.
+              Speak or type what disrupted your schedule. Core protects 48h deadlines + active 10X tasks and rolls low-priority items cleanly to tomorrow.
             </p>
             <textarea
               className="textarea-field"
               rows={2}
               value={disruptionText}
               onChange={(e) => setDisruptionText(e.target.value)}
-              placeholder="What came up right now?"
+              placeholder="e.g., MEE 414 lecturer extended class till 4 PM and NEPA took light..."
             />
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', marginTop: '0.65rem' }}>
-              <button
-                type="button"
-                className={recording ? 'btn-danger' : 'btn-secondary'}
-                onClick={handleToggleDisruptionMic}
-              >
+              <button type="button" className={recording ? 'btn-danger' : 'btn-secondary'} onClick={handleToggleDisruptionMic}>
                 {recording ? (
                   <>
                     <Square size={14} /> Stop Voice Note
@@ -271,13 +408,10 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
           </div>
         )}
 
-        {rescheduleError && (
-          <div className="error-banner">
-            <span>{rescheduleError}</span>
-          </div>
-        )}
+        {rescheduleError && <div className="error-banner">{rescheduleError}</div>}
       </div>
 
+      {/* Latest Reschedule Summary */}
       {rescheduleLog.length > 0 && (
         <div className="surface-card" style={{ borderColor: 'var(--border-forest)' }}>
           <span className="kicker subtle" style={{ marginBottom: '0.35rem' }}>
@@ -295,20 +429,23 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
         </div>
       )}
 
+      {/* Time-Blocked Conflict-Free Execution List */}
       {blocks.length === 0 ? (
         <div className="surface-card" style={{ textAlign: 'center', padding: '2rem 1.25rem' }}>
           <p style={{ color: 'var(--text-secondary)', marginBottom: '0.9rem' }}>
-            Your Today timeline is empty. Add your weekly lectures in <strong>Academics</strong> and build your first 10X goal in <strong>4 Pillars</strong>, then tap Sync.
+            Your Today timeline is empty. Scan your timetable in <strong>Academics</strong> and build a 12-month roadmap in <strong>Goals</strong>, then tap Auto-Build Today.
           </p>
           <button type="button" className="btn-primary" onClick={onRebuildFromTimetable}>
-            Populate Today&apos;s Schedule
+            Auto-Build Today&apos;s Conflict-Free Schedule
           </button>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1rem' }}>
           {blocks.map((block) => {
             const useMin = Boolean(minModeIds[block.id]);
             const isFlashing = flashedId === block.id;
+            const isEditingTime = editingBlockId === block.id;
+
             return (
               <div
                 key={block.id}
@@ -326,19 +463,92 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.45rem' }}>
-                  <span className="font-mono" style={{ fontSize: '0.76rem', color: 'var(--accent-lime)' }}>
-                    {block.start}–{block.end} • {block.category.replace('_', ' ').toUpperCase()}
-                  </span>
-                  {block.locked && (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                    {!block.locked ? (
+                      <button
+                        type="button"
+                        className="btn-ghost font-mono"
+                        onClick={() => startInlineTimeEdit(block)}
+                        style={{
+                          minHeight: 30,
+                          padding: '0.15rem 0.55rem',
+                          fontSize: '0.74rem',
+                          color: 'var(--accent-lime)',
+                          borderColor: 'var(--border-forest)',
+                        }}
+                      >
+                        <Clock size={12} /> {block.start}–{block.end} (Edit)
+                      </button>
+                    ) : (
+                      <span className="font-mono" style={{ fontSize: '0.76rem', color: 'var(--accent-lime)' }}>
+                        {block.start}–{block.end}
+                      </span>
+                    )}
+                    <span className="font-mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                      {block.category.replace('_', ' ').toUpperCase()}
+                    </span>
+                  </div>
+
+                  {block.locked ? (
                     <span className="font-mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                       <Lock size={11} /> LOCKED
                     </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => onDeleteBlock(block.id)}
+                      aria-label="Remove block"
+                      style={{ minHeight: 28, padding: '0.15rem 0.45rem' }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
                   )}
                 </div>
 
+                {/* 1-Tap Inline Time Editor */}
+                {isEditingTime && (
+                  <div className="inset-panel anim-enter" style={{ marginBottom: '0.7rem', borderColor: 'var(--accent-lime)' }}>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <label style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                        Start:
+                        <input
+                          type="time"
+                          className="input-field"
+                          value={editStart}
+                          onChange={(e) => setEditStart(e.target.value)}
+                          style={{ width: 'auto', minHeight: 34, marginLeft: 6, padding: '0.2rem 0.45rem', fontSize: '0.8rem' }}
+                        />
+                      </label>
+                      <label style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                        Mins:
+                        <input
+                          type="number"
+                          min={15}
+                          max={180}
+                          step={5}
+                          className="input-field"
+                          value={editDur}
+                          onChange={(e) => setEditDur(Number(e.target.value) || 35)}
+                          style={{ width: 74, minHeight: 34, marginLeft: 6, padding: '0.2rem 0.45rem', fontSize: '0.8rem' }}
+                        />
+                      </label>
+                      <button type="button" className="btn-primary" onClick={() => handleSaveInlineTime(block)} style={{ minHeight: 34, fontSize: '0.78rem' }}>
+                        <Save size={13} /> Move
+                      </button>
+                      <button type="button" className="btn-ghost" onClick={() => setEditingBlockId(null)} style={{ minHeight: 34 }}>
+                        Cancel
+                      </button>
+                    </div>
+                    {timeCollisionWarn && (
+                      <p style={{ fontSize: '0.76rem', color: '#ff8a86', marginTop: '0.45rem' }}>{timeCollisionWarn}</p>
+                    )}
+                  </div>
+                )}
+
                 <div
                   style={{
-                    fontSize: '1.08rem',
+                    fontSize: '1.04rem',
                     fontWeight: 600,
                     textDecoration: block.done ? 'line-through' : 'none',
                     marginBottom: '0.75rem',
@@ -352,7 +562,7 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
                     type="button"
                     className={block.done ? 'btn-ghost' : 'btn-primary'}
                     onClick={() => handleToggleDone(block)}
-                    style={{ minHeight: 38, padding: '0.4rem 0.9rem', fontSize: '0.82rem' }}
+                    style={{ minHeight: 36, padding: '0.35rem 0.85rem', fontSize: '0.8rem' }}
                   >
                     <Check size={14} /> {block.done ? 'Completed' : 'Done'}
                   </button>
@@ -367,6 +577,10 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
                     </button>
                   )}
 
+                  <button type="button" className="btn-ghost" onClick={() => handleNotifyBlock(block)}>
+                    <Bell size={13} /> Nudge
+                  </button>
+
                   <button type="button" className="btn-ghost" onClick={() => handleSetBlockAlarm(block)}>
                     <AlarmClock size={13} /> Alarm
                   </button>
@@ -378,6 +592,48 @@ export const TodayCockpit: React.FC<TodayCockpitProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* "FITS TOMORROW / UNSCHEDULED" OVERFLOW TRAY (Never stacks duplicate times!) */}
+      {overflowBlocks.length > 0 && (
+        <div className="surface-card" style={{ borderColor: 'rgba(229, 169, 60, 0.4)' }}>
+          <span className="kicker warn" style={{ marginBottom: '0.4rem' }}>
+            FITS TOMORROW / OVERFLOW TRAY ({overflowBlocks.length})
+          </span>
+          <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
+            Your day is packed around locked lectures and your sleep cutoff. Instead of stacking duplicate times, Core parked these cleanly here:
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            {overflowBlocks.map((ob) => (
+              <div key={ob.id} className="inset-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div>
+                  <strong style={{ fontSize: '0.86rem' }}>{ob.title}</strong>
+                  <span className="font-mono" style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    ~{ob.durationMins || 35} min • {ob.category.replace('_', ' ')}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => onMoveOverflowToToday(ob.id)}
+                    style={{ minHeight: 32, fontSize: '0.74rem', color: 'var(--accent-lime)' }}
+                  >
+                    Try Slot Today
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => onDismissOverflow(ob.id)}
+                    style={{ minHeight: 32, fontSize: '0.74rem' }}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>
